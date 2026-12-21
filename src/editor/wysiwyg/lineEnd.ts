@@ -296,7 +296,7 @@ export const endPastAtoms = $prose(() => {
         if (!coversNonText(view.state.selection) || !view.hasFocus()) return;
         // Read a move of the selection that ProseMirror has not read yet, as
         // the prosemirror-view patch does before text without a key, so a
-        // composition right after Page Up goes where Page Up put the caret.
+        // composition right after Ctrl+Home goes where that put the caret.
         view.dom.ownerDocument.dispatchEvent(new Event("selectionchange"));
         if (!coversNonText(view.state.selection)) return;
         const replacement = readyForComposition(view);

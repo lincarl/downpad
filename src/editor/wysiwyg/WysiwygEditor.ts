@@ -46,6 +46,7 @@ import { renderMermaidPreview } from "./mermaid";
 import { imageBlockFeatureConfig, missingImages, type ViewRef } from "./imageView";
 import { imageBlockAltSchema, imageBlockAltView } from "./imageBlockAlt";
 import { endPastAtoms } from "./lineEnd";
+import { pageKeys } from "./pageKeys";
 import { tightListItemJoin, tightListItemSchema } from "./tightListItems";
 import { imageContextMenuPlugin } from "./imageContextMenu";
 import { codeBlockMetaSchema } from "./codeBlockMeta";
@@ -338,6 +339,7 @@ export class WysiwygEditor {
     // the line, and a selection from right after a line break keeps its
     // anchor there.
     this.crepe.editor.use(endPastAtoms);
+    this.crepe.editor.use(pageKeys);
     // Keep fence info after the language, such as title="server.js". Must follow
     // the LaTeX feature so this node spec replaces Crepe's.
     this.crepe.editor.use(codeBlockMetaSchema);

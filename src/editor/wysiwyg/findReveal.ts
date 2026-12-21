@@ -92,7 +92,7 @@ export function codeBlockMatchesView(
 }
 
 /** The CodeMirror editor inside a code block's DOM, if Crepe has drawn it. */
-function codeMirrorIn(block: Node | null): CodeMirror | null {
+export function codeMirrorIn(block: Node | null): CodeMirror | null {
   const dom = block instanceof HTMLElement ? block.querySelector(".cm-editor") : null;
   return dom instanceof HTMLElement ? CodeMirror.findFromDOM(dom) : null;
 }
