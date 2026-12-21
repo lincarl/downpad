@@ -1,5 +1,6 @@
 import type { Node } from "@milkdown/kit/prose/model";
 import { Plugin, PluginKey } from "@milkdown/kit/prose/state";
+import { Mapping, StepMap } from "@milkdown/kit/prose/transform";
 import { closeHistory } from "@milkdown/kit/prose/history";
 import { Decoration, DecorationSet } from "@milkdown/kit/prose/view";
 import { $prose } from "@milkdown/kit/utils";
@@ -7,22 +8,71 @@ import { managedSpellingAvailable, proseWords, SpellingController, spellingEdits
 import { FrontmatterSpelling } from "./frontmatterSpelling";
 import { frontmatterOf } from "./frontmatterHistory";
 
+/** The text of a textblock with a space for each position of inline code and
+ *  other nodes, so offsets into it are positions in the block. */
+function proseText(block: Node): string {
+  let text = "";
+  block.forEach((child, offset) => {
+    text += " ".repeat(offset - text.length);
+    text += child.isText && !child.marks.some((mark) => mark.type.spec.code || mark.type.name === "inlineCode")
+      ? child.text : " ".repeat(child.nodeSize);
+  });
+  return text;
+}
+
 /** Collect complete prose textblocks, joining text across formatting marks. */
 export function documentSpellingWords(doc: Node): SpellingWord[] {
   const words: SpellingWord[] = [];
   doc.descendants((node, position) => {
     if (node.type.spec.code) return false;
     if (!node.isTextblock) return true;
-    let text = "";
-    node.forEach((child, offset) => {
-      text += " ".repeat(offset - text.length);
-      text += child.isText && !child.marks.some((mark) => mark.type.spec.code || mark.type.name === "inlineCode")
-        ? child.text : " ".repeat(child.nodeSize);
-    });
-    for (const word of proseWords(text, position + 1)) words.push(word);
+    for (const word of proseWords(proseText(node), position + 1)) words.push(word);
     return false;
   });
   return words;
+}
+
+/** The end of the unspaced text that reaches from `position` in `direction`. */
+function runEnd(doc: Node, position: number, direction: -1 | 1): number {
+  const $position = doc.resolve(position);
+  if (!$position.parent.isTextblock) return position;
+  const text = proseText($position.parent);
+  let offset = $position.parentOffset;
+  while (/\S/.test(text.charAt(direction < 0 ? offset - 1 : offset))) offset += direction;
+  return $position.start() + offset;
+}
+
+/** Carry marks from `before` to `after`, without those in text that changed.
+ *  All unspaced text around a change loses its marks, since "don" turns into
+ *  "don't" and a word into part of a URL without a change to the marked text.
+ *  Comparing the documents also finds changes of formatting and block type,
+ *  which a transaction's mapping leaves out. */
+export function keepSpellingMarks(marks: DecorationSet, before: Node, after: Node): DecorationSet {
+  const start = before.content.findDiffStart(after.content);
+  const end = before.content.findDiffEnd(after.content);
+  if (start === null || !end) return marks;
+  // Both searches can match text that repeats around the change. Any place
+  // within the repeat describes the same change.
+  const from = Math.min(start, end.a, end.b);
+  const change = new StepMap([from, end.a - from, end.b - from]);
+  return marks
+    .remove(marks.find(runEnd(before, from, -1), runEnd(before, end.a, 1)))
+    .map(new Mapping([change]), after);
+}
+
+/** Turn the current marks into marks for exactly `words`, keeping those that
+ *  already match, so the view redraws only the differences. */
+export function paintSpellingMarks(marks: DecorationSet, doc: Node, words: SpellingWord[]): DecorationSet {
+  if (!words.length) return DecorationSet.empty;
+  const stale = new Map(marks.find().map((mark) => [mark.from, mark]));
+  const missing = words.filter(({ from, to }) => {
+    if (stale.get(from)?.to !== to) return true;
+    stale.delete(from);
+    return false;
+  });
+  return marks
+    .remove([...stale.values()])
+    .add(doc, missing.map(({ from, to }) => Decoration.inline(from, to, { class: "md-spelling-error" })));
 }
 
 /** Keep spelling decorations out of document content, selection and undo. */
@@ -39,8 +89,8 @@ export function documentSpelling(frontmatter?: () => { root: HTMLElement | null;
         init: () => DecorationSet.empty,
         apply(transaction, previous) {
           const words: SpellingWord[] | undefined = transaction.getMeta(key);
-          if (words) return DecorationSet.create(transaction.doc, words.map(({ from, to }) => Decoration.inline(from, to, { class: "md-spelling-error" })));
-          return transaction.doc !== transaction.before ? DecorationSet.empty : previous;
+          if (words) return paintSpellingMarks(previous, transaction.doc, words);
+          return keepSpellingMarks(previous, transaction.before, transaction.doc);
         },
       },
       props: {
