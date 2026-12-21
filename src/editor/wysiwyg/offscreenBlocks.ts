@@ -103,9 +103,13 @@ class OffscreenBlocks {
     return this.area?.classList.contains("split") ?? false;
   }
 
+  get doc(): ProseNode {
+    return this.view.state.doc;
+  }
+
   /** Each top-level block's element and node. */
-  private *blocks(): Generator<[Element, ProseNode]> {
-    const { doc } = this.view.state;
+  *blocks(): Generator<[Element, ProseNode]> {
+    const { doc } = this;
     let index = 0;
     for (const element of this.view.dom.children) {
       if (element.matches(".ProseMirror-widget, .prosemirror-virtual-cursor")) continue;
@@ -162,9 +166,12 @@ class OffscreenBlocks {
     const nearing = entries.filter(({ target, isIntersecting }) => isIntersecting && this.skipped.has(target));
     if (nearing.length > 0) this.keepingPlace(() => nearing.forEach(({ target }) => this.reveal(target)));
     for (const { target, isIntersecting, boundingClientRect } of entries) {
+      // In a hidden pane no block is on screen or has a height. They stay as
+      // they are until the pane shows again.
+      if (boundingClientRect.height === 0) continue;
       if (!isIntersecting && !this.skipped.has(target) && target.scrollWidth <= target.clientWidth) {
         // A block wider than the page stays, as it lets the page scroll sideways.
-        if (boundingClientRect.height > 0 && !this.inSplit()) this.heights.set(target, boundingClientRect.height);
+        if (!this.inSplit()) this.heights.set(target, boundingClientRect.height);
         this.skip(target);
       }
     }
@@ -204,14 +211,19 @@ class OffscreenBlocks {
   }
 }
 
-const active = new WeakMap<EditorView, OffscreenBlocks>();
+const active = new WeakMap<Element, OffscreenBlocks>();
+
+/** The blocks of the document view whose editable element is `editor`. */
+export function blocksOf(editor: Element): Pick<OffscreenBlocks, "doc" | "blocks" | "show"> | undefined {
+  return active.get(editor);
+}
 
 /** Lay out the top-level block at `pos` and those around it, before code
  *  measures it to scroll to it. */
 export function showBlockAt(view: EditorView, pos: number): void {
   const $pos = view.state.doc.resolve(pos);
   const dom = view.nodeDOM($pos.depth > 0 ? $pos.before(1) : pos);
-  if (dom instanceof Element) active.get(view)?.show(dom);
+  if (dom instanceof Element) active.get(view.dom)?.show(dom);
 }
 
 export const offscreenBlocks = $prose(
@@ -219,7 +231,7 @@ export const offscreenBlocks = $prose(
     new Plugin({
       view: (view) => {
         const blocks = new OffscreenBlocks(view);
-        active.set(view, blocks);
+        active.set(view.dom, blocks);
         return { destroy: () => blocks.destroy() };
       },
       props: {
@@ -230,7 +242,7 @@ export const offscreenBlocks = $prose(
         // Chromium itself moves the caret to the end of the document.
         handleKeyDown: (view, { key, ctrlKey, metaKey }) => {
           const toEnd = (key === "End" && ctrlKey) || (key === "ArrowDown" && metaKey);
-          if (toEnd && view.dom.lastElementChild) active.get(view)?.show(view.dom.lastElementChild);
+          if (toEnd && view.dom.lastElementChild) active.get(view.dom)?.show(view.dom.lastElementChild);
           return false;
         },
       },

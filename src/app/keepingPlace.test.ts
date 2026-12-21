@@ -1,8 +1,9 @@
 // @vitest-environment jsdom
+import { Schema } from "@milkdown/kit/prose/model";
 import { describe, expect, it } from "vitest";
 import { blankDoc } from "../state/types";
 import { createAppStore } from "./createAppStore";
-import { capturePlace, keepingPlace, PlacesBehindRecent, restorePlace } from "./keepingPlace";
+import { capturePlace, heldBlock, keepingPlace, PlacesBehindRecent, restorePlace } from "./keepingPlace";
 
 /** An editor area with a document pane and a Markdown pane, scrolled. */
 function area(): { editorArea: HTMLElement; wysiwyg: HTMLElement; raw: HTMLElement } {
@@ -63,56 +64,34 @@ describe("a document's place", () => {
   });
 });
 
-describe("the place in a document the editor area scrolls", () => {
-  /** An editor area 500px tall whose document has a block for each entry, its
-   *  text and its height, from the top down. */
-  function scrolled(blocks: [text: string, height: number][]) {
-    const editorArea = document.createElement("div");
-    editorArea.innerHTML = '<div class="editor-pane editor-pane-wysiwyg"><div class="ProseMirror"></div></div>';
-    editorArea.getBoundingClientRect = () => new DOMRect(0, 100, 800, 500);
-    const show = (next: [text: string, height: number][]) => {
-      let above = 0;
-      editorArea.querySelector(".ProseMirror")!.replaceChildren(...next.map(([text, height]) => {
-        const block = document.createElement("p");
-        const start = above;
-        above += height;
-        block.textContent = text;
-        block.getBoundingClientRect = () => new DOMRect(0, 100 + start - editorArea.scrollTop, 800, height);
-        return block;
-      }));
-    };
-    show(blocks);
-    return { editorArea, show };
-  }
+describe("the block a reloaded document is held by", () => {
+  const schema = new Schema({ nodes: { doc: { content: "block+" }, text: {}, paragraph: { group: "block", content: "text*" }, hr: { group: "block" } } });
+  /** A document of a paragraph for each letter and a rule for each dash. */
+  const doc = (blocks: string) =>
+    schema.node("doc", null, [...blocks].map((block) => (block === "-" ? schema.node("hr") : schema.node("paragraph", null, [schema.text(block)]))));
+  const shown = (...indexes: number[]) => indexes.map((index, nth) => ({ index, offset: nth * 100 - 50 }));
 
-  it("is the block that was at the top, also when new editors give the blocks above it other heights", () => {
-    const { editorArea, show } = scrolled([["Table", 4000], ["Same", 100], ["Here", 300], ["Same", 100]]);
-    editorArea.scrollTop = 4050;
-    const place = capturePlace(editorArea);
-    show([["Table", 3100], ["Same", 100], ["Here", 300], ["Same", 100]]);
-    editorArea.scrollTop = 0;
-    restorePlace(editorArea, place);
-    // 50px into the second block, as before.
-    expect(editorArea.scrollTop).toBe(3150);
+  it("is the one at the top, wherever changes elsewhere moved it", () => {
+    expect(heldBlock(doc("abcdef"), doc("abcdef"), shown(2, 3))).toEqual({ index: 2, offset: -50 });
+    expect(heldBlock(doc("abcdef"), doc("xyabcdez"), shown(2, 3))).toEqual({ index: 4, offset: -50 });
+    expect(heldBlock(doc("abcdef"), doc("bcdef"), shown(2, 3))).toEqual({ index: 1, offset: -50 });
   });
 
-  it("is the next block that shows when the one at the top is gone", () => {
-    const { editorArea, show } = scrolled([["First", 1000], ["Changed", 200], ["Here", 300]]);
-    editorArea.scrollTop = 1050;
-    const place = capturePlace(editorArea);
-    show([["First", 1000], ["Changed by them", 260], ["Here", 300]]);
-    restorePlace(editorArea, place);
-    expect(editorArea.scrollTop).toBe(1110);
+  it("is the same one of blocks that look alike", () => {
+    expect(heldBlock(doc("a-b-c-d"), doc("a-x-b-c-d"), shown(3))).toEqual({ index: 5, offset: -50 });
   });
 
-  it("is the distance from the top when no block that showed is left", () => {
-    const { editorArea, show } = scrolled([["Old", 2000]]);
-    editorArea.scrollTop = 700;
-    const place = capturePlace(editorArea);
-    show([["New", 2000]]);
-    editorArea.scrollTop = 0;
-    restorePlace(editorArea, place);
-    expect(editorArea.scrollTop).toBe(700);
+  it("is the next block on screen when the one at the top changed", () => {
+    expect(heldBlock(doc("abcdef"), doc("axcdef"), shown(1, 2, 3))).toEqual({ index: 3, offset: 150 });
+  });
+
+  it("is the changed block when nothing else is on screen, also when blocks went in above it", () => {
+    expect(heldBlock(doc("abcdef"), doc("abxdef"), shown(2))).toEqual({ index: 2, offset: -50 });
+    expect(heldBlock(doc("abcdef"), doc("yzabxdef"), shown(2))).toEqual({ index: 4, offset: -50 });
+  });
+
+  it("is a block that is there when little of the document is left", () => {
+    expect(heldBlock(doc("abcdef"), doc("x"), shown(4))).toEqual({ index: 0, offset: -50 });
   });
 });
 

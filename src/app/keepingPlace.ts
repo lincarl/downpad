@@ -1,25 +1,25 @@
 // Keeps a document where it is scrolled while its editors are built again
 // (design, Git).
 
+import type { Node as ProseNode } from "@milkdown/kit/prose/model";
 import type { EditorHost } from "../editor/EditorHost";
+import { blocksOf } from "../editor/wysiwyg/offscreenBlocks";
 import type { Store } from "../state/store";
 
-/** A block of the document that shows, and how far below the top of the editor
- *  area it starts. */
-interface ShownBlock {
-  index: number;
-  text: string;
-  offset: number;
+/** The part of a document that shows while the editor area scrolls it. New
+ *  editors only estimate the heights of blocks off screen (offscreenBlocks.ts),
+ *  so the same distance from the top can be another part of the document there. */
+interface ShownPart {
+  doc: ProseNode;
+  /** The blocks on screen from the top down, and how far below the top of the
+   *  editor area each starts. */
+  blocks: readonly { index: number; offset: number }[];
 }
 
 /** Where the editor area and each pane shown in it are scrolled. */
 export interface Place {
   tops: ReadonlyMap<string, number>;
-  /** The blocks that show while the editor area scrolls the document, from the
-   *  top down. New editors only estimate the heights of blocks off screen
-   *  (offscreenBlocks.ts), so the same distance from the top can be another
-   *  part of the document there. */
-  blocks: readonly ShownBlock[];
+  shown: ShownPart | null;
 }
 
 const panes = (editorArea: HTMLElement): HTMLElement[] =>
@@ -27,29 +27,67 @@ const panes = (editorArea: HTMLElement): HTMLElement[] =>
 const part = (editorArea: HTMLElement, element: HTMLElement): string =>
   element === editorArea ? "area" : element.classList.contains("editor-pane-raw") ? "raw" : "wysiwyg";
 
-const documentBlocks = (editorArea: HTMLElement): Element[] =>
-  [...editorArea.querySelectorAll(".editor-pane-wysiwyg:not([hidden]) .ProseMirror > :not(.prosemirror-virtual-cursor)")];
+const shownDocument = (editorArea: HTMLElement): ReturnType<typeof blocksOf> => {
+  const editor = editorArea.querySelector(".editor-pane-wysiwyg:not([hidden]) .ProseMirror");
+  return editor ? blocksOf(editor) : undefined;
+};
 
-function shownBlocks(editorArea: HTMLElement): ShownBlock[] {
-  if (editorArea.scrollTop === 0) return [];
+function shownPart(editorArea: HTMLElement): ShownPart | null {
+  const shown = shownDocument(editorArea);
+  if (!shown || editorArea.scrollTop === 0) return null;
   const { top, bottom } = editorArea.getBoundingClientRect();
-  return documentBlocks(editorArea).flatMap((block, index) => {
+  const blocks = [...shown.blocks()].flatMap(([block], index) => {
     const box = block.getBoundingClientRect();
-    return box.bottom > top && box.top < bottom ? [{ index, text: block.textContent, offset: box.top - top }] : [];
+    return box.bottom > top && box.top < bottom ? [{ index, offset: box.top - top }] : [];
   });
+  return { doc: shown.doc, blocks };
 }
 
-/** The place's topmost block that the document still has, or the one nearest
- *  to where it was when several have its text. */
-function findBlock(editorArea: HTMLElement, shown: readonly ShownBlock[]): { block: Element; offset: number } | null {
-  const blocks = documentBlocks(editorArea);
-  for (const { index, text, offset } of shown) {
-    for (let away = 0; away < Math.max(index + 1, blocks.length - index); away += 1) {
-      const block = [blocks[index - away], blocks[index + away]].find((candidate) => candidate?.textContent === text);
-      if (block) return { block, offset };
+/** Whether two blocks say the same, or neither is there. Each editor has a
+ *  schema of its own, so their nodes are never equal. */
+function sameBlock(a: ProseNode | null, b: ProseNode | null): boolean {
+  if (!a || !b) return a === b;
+  if (a.type.name !== b.type.name || a.nodeSize !== b.nodeSize || a.textContent !== b.textContent) return false;
+  // Only their attributes tell images apart.
+  return a.textContent !== "" || JSON.stringify(a.attrs) === JSON.stringify(b.attrs);
+}
+
+/** Which of `blocks`, taken in `before`, to hold in place, and its index in
+ *  `after`: a block between the same neighbours, or else one with the same
+ *  text, or else the one that took the place of the block at the top. */
+export function heldBlock(before: ProseNode, after: ProseNode, blocks: ShownPart["blocks"]): { index: number; offset: number } | null {
+  const [first] = blocks;
+  if (!first || before === after) return first ?? null;
+  const same = (index: number, at: number): boolean => sameBlock(before.maybeChild(index), after.maybeChild(at));
+  const nearest = (index: number, fits: (at: number) => boolean): number | undefined => {
+    for (let away = 0; away < Math.max(index + 1, after.childCount - index); away += 1) {
+      const found = [index - away, index + away].find((at) => at >= 0 && at < after.childCount && fits(at));
+      if (found !== undefined) return found;
     }
+    return undefined;
+  };
+  for (const { index, offset } of blocks) {
+    const at = nearest(index, (at) => same(index, at) && same(index - 1, at - 1) && same(index + 1, at + 1));
+    if (at !== undefined) return { index: at, offset };
   }
-  return null;
+  for (const { index, offset } of blocks) {
+    const at = before.child(index).textContent ? nearest(index, (at) => same(index, at)) : undefined;
+    if (at !== undefined) return { index: at, offset };
+  }
+  const { type } = before.child(first.index);
+  const at = nearest(first.index, (at) => after.child(at).type.name === type.name && (same(first.index - 1, at - 1) || same(first.index + 1, at + 1)));
+  return { index: at ?? Math.min(first.index, after.childCount - 1), offset: first.offset };
+}
+
+/** Scroll to the part of the document that showed. */
+function restorePart(editorArea: HTMLElement, { doc, blocks }: ShownPart): void {
+  const shown = shownDocument(editorArea);
+  const held = shown && heldBlock(doc, shown.doc, blocks);
+  const block = held && [...shown.blocks()][held.index]?.[0];
+  if (!block) return;
+  // A place deep in a table can lie below the table's estimated height.
+  shown.show(block);
+  editorArea.scrollTop += block.getBoundingClientRect().top - editorArea.getBoundingClientRect().top - held.offset;
 }
 
 /** Where the editor area and its panes are scrolled now. A hidden area, as
@@ -57,7 +95,7 @@ function findBlock(editorArea: HTMLElement, shown: readonly ShownBlock[]): { blo
 export function capturePlace(editorArea: HTMLElement): Place {
   return {
     tops: new Map(panes(editorArea).map((element) => [part(editorArea, element), element.scrollTop])),
-    blocks: shownBlocks(editorArea),
+    shown: shownPart(editorArea),
   };
 }
 
@@ -72,8 +110,7 @@ export function restorePlace(editorArea: HTMLElement, place: Place, still: () =>
       const top = place.tops.get(part(editorArea, element));
       if (top !== undefined) element.scrollTop = top;
     }
-    const found = findBlock(editorArea, place.blocks);
-    if (found) editorArea.scrollTop += found.block.getBoundingClientRect().top - editorArea.getBoundingClientRect().top - found.offset;
+    if (place.shown) restorePart(editorArea, place.shown);
   };
   restore();
   requestAnimationFrame(restore);

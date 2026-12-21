@@ -124,6 +124,59 @@ test("the text on screen stays in place when a table above it turns out taller t
   expect(shifts).toEqual(shifts.map(() => 0));
 });
 
+/** The first table cell of a row that starts on screen, and how far down. */
+const topRow = () => page.locator(".editor-area").evaluate((area) => {
+  const { top } = area.getBoundingClientRect();
+  const cell = [...area.querySelectorAll(".editor-pane:not([hidden]) td:first-child p")]
+    .find((text) => text.getBoundingClientRect().top >= top && text.checkVisibility({ contentVisibilityAuto: true }));
+  return cell && { text: cell.textContent, down: Math.round(cell.getBoundingClientRect().top - top) };
+});
+
+/** Scroll down by `distance` in steps, as a wheel does, so that the tables on
+ *  the way come near the screen one after another. */
+async function scrollDown(distance: number): Promise<void> {
+  await page.locator(".editor-area").evaluate(async (area, distance) => {
+    for (let left = distance; left > 0; left -= 400) {
+      area.scrollBy(0, Math.min(left, 400));
+      for (let frame = 0; frame < 2; frame += 1) await new Promise(requestAnimationFrame);
+    }
+  }, distance);
+}
+
+test("a document shows the same rows after another tab was in front", async () => {
+  await launch("# Large", ...manyTables(WIDE_TEXT));
+  await expect.poll(skippedTables).toBeGreaterThan(TABLES / 2);
+  await scrollDown(12_000);
+  const before = await topRow();
+  expect(before).toBeTruthy();
+  // The other document is as tall, so the page stays scrolled as far in it.
+  const other = path.join(directory, "other.md");
+  await writeFile(other, `# Other\n\n${"A paragraph of the other document.\n\n".repeat(1500)}`);
+  await app!.evaluate(({ dialog }, file) => {
+    dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [file] });
+  }, other);
+  await page.getByRole("button", { name: "Open", exact: true }).click();
+  await expect(page.locator(`${documentView} > h1`)).toHaveText("Other");
+  await page.getByRole("tab", { name: /large\.md/ }).click();
+  await expect(page.locator(`${documentView} > h1`)).toHaveText("Large");
+  await expect.poll(topRow).toEqual(before);
+});
+
+test("a document shows the same rows near the end of a tall table after the Recent view was in front", async () => {
+  const rows = Array.from({ length: 60 }, (_, row) => `| Tall${row + 1} | garden | ${WIDE_TEXT} |`);
+  await launch("# Large", ["| Code | Place | Note |", "| --- | --- | --- |", ...rows].join("\n"), ...manyTables(WIDE_TEXT).slice(0, -2));
+  await expect.poll(skippedTables).toBeGreaterThan(TABLES / 2);
+  const height = await page.locator(tables).first().evaluate((table) => table.getBoundingClientRect().height);
+  await scrollDown(height - 1000);
+  const before = await topRow();
+  expect(before?.text).toMatch(/^Tall5/);
+  await page.getByRole("button", { name: "Recent", exact: true }).click();
+  await expect(page.locator(".recent-name").first()).toBeVisible();
+  await page.getByRole("tab", { name: /large\.md/ }).click();
+  await expect(page.locator(`${documentView} > h1`)).toBeAttached();
+  await expect.poll(topRow).toEqual(before);
+});
+
 test("a table that was skipped shows its handles outside its box, and one wider than the page scrolls the page sideways", async () => {
   const wide = Array.from({ length: 14 }, (_, column) => `unbreakablevalue${column}`);
   await launch("# Large", ...manyTables().slice(0, -1), `| ${wide.join(" | ")} |\n|${" --- |".repeat(14)}\n| ${wide.join(" | ")} |`);

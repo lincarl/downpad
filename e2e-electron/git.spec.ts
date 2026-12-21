@@ -168,6 +168,52 @@ test("gets someone else's change while the Recent view shows, and stays on that 
   await expect.poll(paneTops).toEqual([600, 600]);
 });
 
+// The estimated heights of these tables are far too low (offscreenBlocks.ts), so
+// the new editor cannot tell from the distance to the top where the reader was.
+const wideTable = (name: string, rows: number) => [
+  "| Code | Note |", "| --- | --- |",
+  ...Array.from({ length: rows }, (_, row) => `| ${name}${row + 1} | ${"WWWWWWWW ".repeat(30).trim()} |`),
+].join("\n");
+
+for (const { reading, block, line } of [
+  { reading: "a table that the change is in", block: wideTable("Tall", 40), line: "Tall30" },
+  { reading: "a code block", block: ["```text", ...Array.from({ length: 200 }, (_, index) => `code line ${index + 1}`), "```"].join("\n"), line: "code line 150" },
+]) {
+  test(`someone else's change to a long document keeps the reader's place in ${reading}`, async () => {
+    const long = ["# Notes", "First paragraph.", ...Array.from({ length: 12 }, (_, table) => wideTable(`T${table + 1}R`, 10)), block, ...Array.from({ length: 6 }, (_, table) => wideTable(`E${table + 1}R`, 10))].join("\n\n") + "\n";
+    await pushTheirs(long);
+    git(mine, "pull", "--quiet", "--ff-only");
+    await pushTheirs(long.replace("First paragraph.", "Their first paragraph.\n\nA paragraph more.").replace("| Tall2 | WWWWWWWW", "| Theirs | WWWWWWWW"));
+    await launch();
+    const getLatest = await hold("git_get_latest");
+    await open(path.join(mine, "notes.md"));
+    await getLatest.held();
+    /** How far down the screen the line is that the reader looks at. */
+    const down = () => page.locator(".editor-area").evaluate((area, line) => {
+      const shown = [...area.querySelectorAll(".editor-pane:not([hidden]) :is(td p, .cm-line)")]
+        .find((text) => text.textContent === line && text.checkVisibility({ contentVisibilityAuto: true }));
+      return shown ? Math.round(shown.getBoundingClientRect().top - area.getBoundingClientRect().top) : null;
+    }, line);
+    // The tables above are laid out on the way, and the block fills the screen.
+    await page.locator(".editor-area").evaluate(async (area, line) => {
+      const frames = async () => { for (let frame = 0; frame < 3; frame += 1) await new Promise(requestAnimationFrame); };
+      const find = () => [...area.querySelectorAll(".editor-pane:not([hidden]) :is(td p, .cm-line)")]
+        .find((text) => text.textContent === line && text.checkVisibility({ contentVisibilityAuto: true }));
+      while (!find() && area.scrollTop + area.clientHeight < area.scrollHeight - 1) {
+        area.scrollBy(0, 400);
+        await frames();
+      }
+      area.scrollTop += find()!.getBoundingClientRect().top - area.getBoundingClientRect().top - 200;
+      await frames();
+    }, line);
+    await expect.poll(down).toBe(200);
+    await getLatest.release();
+    await expect(shownDocument()).toContainText("Their first paragraph.");
+    await expect(status()).toHaveText("Up to date");
+    await expect.poll(down).toBe(200);
+  });
+}
+
 test("uploads typed changes", async () => {
   await launch(path.join(mine, "notes.md"));
   await expect(uploadButton()).toBeVisible();
