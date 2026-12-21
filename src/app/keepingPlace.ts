@@ -80,29 +80,22 @@ function saysSame(block: BlockText | null, node: ProseNode | null): boolean {
 }
 
 /** Which of `blocks` to hold in place, and its index in `doc`: the topmost one
- *  that `doc` still has, or else the block that took the place of the first.
- *  Of several with the same text it is the one with the same neighbours, or
- *  else the nearest. A block without text needs a neighbour to be found. */
+ *  that is the only block of `doc` that says the same, or that has a neighbour
+ *  it had before. Of several such blocks it is the nearest, first among those
+ *  with both neighbours. When none is found, it is the block that took the
+ *  place of the first. */
 export function heldBlock(blocks: readonly ShownBlock[], doc: ProseNode): { index: number; offset: number } | null {
   const [first] = blocks;
   if (!first) return null;
-  const nearest = (index: number, fits: (at: number) => boolean): number | undefined => {
-    for (let away = 0; away < Math.max(index + 1, doc.childCount - index); away += 1) {
-      const found = [index - away, index + away].find((at) => at >= 0 && at < doc.childCount && fits(at));
-      if (found !== undefined) return found;
-    }
-    return undefined;
-  };
-  const above = (shown: ShownBlock, at: number): boolean => saysSame(shown.above, doc.maybeChild(at - 1));
-  const below = (shown: ShownBlock, at: number): boolean => saysSame(shown.below, doc.maybeChild(at + 1));
+  const byDistance = (index: number): number[] => [...Array(doc.childCount).keys()].sort((a, b) => Math.abs(a - index) - Math.abs(b - index));
+  const neighbours = ({ above, below }: ShownBlock, at: number): number =>
+    Number(saysSame(above, doc.maybeChild(at - 1))) + Number(saysSame(below, doc.maybeChild(at + 1)));
   for (const shown of blocks) {
-    const same = (at: number): boolean => saysSame(shown.block, doc.child(at));
-    const at = nearest(shown.index, (at) => same(at) && above(shown, at) && below(shown, at))
-      ?? nearest(shown.index, (at) => same(at) && (above(shown, at) || below(shown, at)))
-      ?? (shown.block.text ? nearest(shown.index, same) : undefined);
+    const alike = byDistance(shown.index).filter((at) => saysSame(shown.block, doc.child(at)));
+    const at = alike.length === 1 ? alike[0] : alike.find((at) => neighbours(shown, at) === 2) ?? alike.find((at) => neighbours(shown, at) === 1);
     if (at !== undefined) return { index: at, offset: shown.offset };
   }
-  const at = nearest(first.index, (at) => doc.child(at).type.name === first.block.type && (above(first, at) || below(first, at)));
+  const at = byDistance(first.index).find((at) => doc.child(at).type.name === first.block.type && neighbours(first, at) > 0);
   return { index: at ?? Math.min(first.index, doc.childCount - 1), offset: first.offset };
 }
 

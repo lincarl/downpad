@@ -67,13 +67,19 @@ describe("a document's place", () => {
 });
 
 describe("the block a reloaded document is held by", () => {
-  const schema = new Schema({ nodes: { doc: { content: "block+" }, text: {}, paragraph: { group: "block", content: "text*" }, hr: { group: "block" } } });
-  /** A document of a paragraph for each letter and a rule for each dash. */
-  const doc = (blocks: string) =>
-    schema.node("doc", null, [...blocks].map((block) => (block === "-" ? schema.node("hr") : schema.node("paragraph", null, [schema.text(block)]))));
+  const schema = new Schema({ nodes: {
+    doc: { content: "block+" }, text: {}, paragraph: { group: "block", content: "text*" }, hr: { group: "block" },
+    image: { group: "block", attrs: { src: {} } },
+  } });
+  /** A document of a paragraph for each text, a rule for each dash and an image
+   *  for each name of a picture. */
+  const doc = (blocks: Iterable<string>) => schema.node("doc", null, [...blocks].map((block) =>
+    block === "-" ? schema.node("hr")
+    : block.endsWith(".png") ? schema.node("image", { src: block })
+    : schema.node("paragraph", null, [schema.text(block)])));
   /** Where `after` is held when the blocks of `before` at `indexes` show, the
    *  first of them from 50px above the top and each 100px tall. */
-  const held = (before: string, after: string, ...indexes: number[]) =>
+  const held = (before: Iterable<string>, after: Iterable<string>, ...indexes: number[]) =>
     heldBlock(indexes.map((index, nth) => shownBlock(doc(before), index, nth * 100 - 50)), doc(after));
 
   it("is the one at the top, wherever changes elsewhere moved it", () => {
@@ -95,6 +101,33 @@ describe("the block a reloaded document is held by", () => {
 
   it("is the next block on screen when the one at the top changed", () => {
     expect(held("abcdef", "axcdef", 1, 2, 3)).toEqual({ index: 2, offset: 50 });
+  });
+
+  describe("in a changelog that repeats its headings", () => {
+    const version = (name: string) => [`## ${name}`, "### Added", `added ${name}`, "### Fixed", `fixed ${name}`];
+    const changelog = ["5.0", "4.0", "3.0", "2.0", "1.0"].flatMap(version);
+    /** The changelog with other blocks in place of `count` blocks from `at`. */
+    const changed = (at: number, count: number, ...blocks: string[]) => [...changelog.slice(0, at), ...blocks, ...changelog.slice(at + count)];
+    /** From the heading Fixed of 3.0 to the heading Added of 2.0. */
+    const onScreen = [13, 14, 15, 16];
+
+    it("is the paragraph below a renamed heading, not the same heading of another version", () => {
+      expect(held(changelog, changed(13, 1, "### Bug fixes"), ...onScreen)).toEqual({ index: 14, offset: 50 });
+    });
+
+    it("is the version below a removed heading and paragraph", () => {
+      expect(held(changelog, changed(13, 2), ...onScreen)).toEqual({ index: 13, offset: 150 });
+    });
+
+    it("is the version below a heading with changes on both sides, also when a version went in at the top", () => {
+      const after = [...version("6.0"), ...changed(12, 3, "added more", "### Fixed", "fixed more")];
+      expect(held(changelog, after, ...onScreen)).toEqual({ index: 20, offset: 150 });
+    });
+  });
+
+  it("is an image at the top although the text on both sides of it changed", () => {
+    expect(held(["a", "intro", "diagram.png", "b", "c"], ["a", "new intro", "diagram.png", "x", "y", "b", "c"], 2, 3, 4)).toEqual({ index: 2, offset: -50 });
+    expect(held(["a", "intro", "diagram.png", "b"], ["a", "new intro", "other.png", "x", "b"], 2, 3)).toEqual({ index: 4, offset: 50 });
   });
 
   it("is the changed block when nothing else is on screen, also when blocks went in above it", () => {
