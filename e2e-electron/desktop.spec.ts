@@ -2770,6 +2770,10 @@ async function restyledBy(action: () => Promise<unknown>): Promise<number> {
 test("clicks, keys, selections and focus changes restyle only a part of the document", async () => {
   // Each of these restyled every element, which froze a large document for
   // seconds, so the test counts elements rather than time.
+  // The first spelling check draws all its marks at once, whenever the
+  // dictionary is ready. That can fall inside any of the measured actions and
+  // restyles as many elements as a freeze does.
+  await writeFile(path.join(directory, "profile", "settings.toml"), "hasSeenWelcome = true\nhasCheckedDefaultHandler = true\nspellCheckEnabled = false\n");
   const file = path.join(directory, "restyle.md");
   const rows = Array.from({ length: 80 }, (_, row) => `| a${row} | b${row} | c${row} |`);
   await writeFile(file, ["First line.", "Second line.", ["| A | B | C |", "| --- | --- | --- |", ...rows].join("\n")].join("\n\n") + "\n");
