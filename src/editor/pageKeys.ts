@@ -20,10 +20,9 @@ export interface PagedEditor {
   caret: () => Box;
   /** The heights at which the text starts and ends. */
   text: () => { top: number; bottom: number };
-  /** Called before the view scrolls. Returns the function that then puts the
-   *  caret at `target`, or with `extend` the moving end of the selection,
-   *  without scrolling, and moves any other cursors down by `distance`. */
-  startMove: () => (target: PageTarget, extend: boolean, distance: number) => void;
+  /** Put the caret at `target`, or with `extend` the moving end of the
+   *  selection, without scrolling. */
+  moveTo: (target: PageTarget, extend: boolean) => void;
 }
 
 const MAC = typeof navigator !== "undefined" && /Mac/.test(navigator.platform);
@@ -36,10 +35,7 @@ export function pageStep(height: number, mac = MAC): number {
   return Math.max(1, Math.floor(Math.max(height * 0.875, mac ? height - 40 : 0)));
 }
 
-/** The height of the middle of `box`. */
-export const middle = ({ top, bottom }: Box): number => (top + bottom) / 2;
-
-export const clamp = (value: number, min: number, max: number): number => Math.max(min, Math.min(max, value));
+const clamp = (value: number, min: number, max: number): number => Math.max(min, Math.min(max, value));
 
 /** The nearest ancestor of `element` that scrolls vertically when its content
  *  is taller, also while it is not. */
@@ -86,6 +82,7 @@ export function pageTurner(editor: PagedEditor): (forward: boolean, extend: bool
     const bottom = top + height;
     const left = box.left + area.clientLeft;
     const right = left + area.clientWidth;
+    const middle = ({ top, bottom }: Box): number => (top + bottom) / 2;
 
     const start = editor.caret();
     const { dx, dy } = aimed?.selection === editor.selection() ? aimed : { dx: 0, dy: 0 };
@@ -93,19 +90,14 @@ export function pageTurner(editor: PagedEditor): (forward: boolean, extend: bool
     const x = clamp(start.left + dx, left + 1, right - 1);
     const y = clamp(middle(start) + dy, top + inset, bottom - inset);
 
-    const moveTo = editor.startMove();
-
     const step = pageStep(height);
     const distance = forward ? step : -step;
-    // How far the aim lies from the caret's line. The other cursors take it
-    // along to pass as many lines as the caret does.
-    const offset = middle(start) >= top && middle(start) <= bottom ? y - middle(start) : dy;
     const before = area.scrollTop;
     area.scrollTop = before + distance;
     const aim = y + distance - (area.scrollTop - before);
     const text = editor.text();
     const target = aim < Math.max(top, text.top) ? "start" : aim > Math.min(bottom, text.bottom) ? "end" : { x, y: aim };
-    moveTo(target, extend, distance + offset);
+    editor.moveTo(target, extend);
 
     let caret = editor.caret();
     const cutOff = caret.top < top ? caret.top - top : Math.max(caret.bottom - bottom, 0);
