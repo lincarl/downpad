@@ -1,11 +1,11 @@
-import type { EditorView as CodeMirror } from "@codemirror/view";
+import { EditorView as CodeMirror } from "@codemirror/view";
 import type { ResolvedPos } from "@milkdown/kit/prose/model";
 import { NodeSelection, Plugin, Selection, TextSelection, type EditorState } from "@milkdown/kit/prose/state";
 import { CellSelection, TableMap, cellAround, inSameTable } from "@milkdown/kit/prose/tables";
 import type { EditorView } from "@milkdown/kit/prose/view";
 import { $prose } from "@milkdown/kit/utils";
-import { codeMirrorCaret, codeMirrorPosition } from "../codeMirrorPages";
-import { pageKey, pageTurner, type PageTarget } from "../pageKeys";
+import { codeMirrorCaret, codeMirrorPosition, movedSelection } from "../codeMirrorPages";
+import { pageKey, pageTurner, scrollSidewaysTo, type Box, type PageTarget } from "../pageKeys";
 import { codeMirrorIn } from "./findReveal";
 import { nearestBlock, textPosition } from "./nearestBlock";
 import { selectedOnClick } from "./shiftClicks";
@@ -31,7 +31,7 @@ function selectionEnds(view: EditorView): { anchor: number; head: number } {
   return { anchor: inside.start + anchor, head: inside.start + head };
 }
 
-function caret(view: EditorView): { left: number; right: number; top: number; bottom: number } {
+function caret(view: EditorView): Box {
   const { selection } = view.state;
   const { head } = selectionEnds(view);
   const { $head } = selection;
@@ -53,7 +53,8 @@ function placeholderOffset(view: EditorView, block: number, x: number, y: number
   return found?.offsetNode instanceof Text && view.nodeDOM(block)?.contains(found.offsetNode) ? found.offset : 0;
 }
 
-/** The caret at a point, or the block there that takes no caret. */
+/** The caret at a point, or the block there that takes no caret. In a code
+ *  block whose code is hidden it is at the start (`wholeIfHidden`). */
 function selectionAt(view: EditorView, x: number, y: number): Selection {
   const { doc, selection } = view.state;
   const block = nearestBlock(view, x, y);
@@ -61,12 +62,31 @@ function selectionAt(view: EditorView, x: number, y: number): Selection {
   const { node, pos } = block;
   if (node.type.spec.code) {
     const code = codeMirrorIn(view.nodeDOM(pos));
-    if (code && !shows(code)) return NodeSelection.create(doc, pos);
-    const offset = code ? codeMirrorPosition(code, { x, y }).pos : placeholderOffset(view, pos, x, y);
+    const offset =
+      !code ? placeholderOffset(view, pos, x, y)
+      : shows(code) ? codeMirrorPosition(code, { x, y }).pos
+      : 0;
     return TextSelection.create(doc, pos + 1 + offset);
   }
   if (node.isTextblock) return TextSelection.create(doc, textPosition(view, block, x, y));
   return selectedOnClick(node) ? NodeSelection.create(doc, pos) : Selection.near(doc.resolve(pos));
+}
+
+/** `selection`, or the whole block when it is in code that is hidden, as when
+ *  only a formula or a diagram shows, which the browser cannot put a caret in. */
+function wholeIfHidden(view: EditorView, selection: Selection): Selection {
+  const inside = codeAround(view, selection.$head);
+  return inside && !shows(inside.code) ? NodeSelection.create(view.state.doc, inside.start - 1) : selection;
+}
+
+/** Scroll a code block sideways, as its lines do not wrap, until the caret in
+ *  it shows beside the line numbers. */
+function showCaretInCode(view: EditorView): void {
+  const inside = codeAround(view, view.state.selection.$head);
+  if (!inside || !shows(inside.code)) return;
+  const { code } = inside;
+  const covered = code.state.facet(CodeMirror.scrollMargins).map((margins) => margins(code)?.left ?? 0);
+  scrollSidewaysTo(code.scrollDOM, caret(view), Math.max(0, ...covered));
 }
 
 /** The selection from `anchor` to `head`. From a table cell it covers whole
@@ -96,10 +116,12 @@ function extendedTo({ doc, selection }: EditorState, anchor: number, head: numbe
 function moveTo(view: EditorView, target: PageTarget, extend: boolean): void {
   const { state } = view;
   const { doc, selection } = state;
-  const found =
+  const found = wholeIfHidden(
+    view,
     target === "start" ? Selection.atStart(doc)
     : target === "end" ? Selection.atEnd(doc)
-    : selectionAt(view, target.x, target.y);
+    : selectionAt(view, target.x, target.y),
+  );
   const { anchor } = selectionEnds(view);
   const head = found instanceof NodeSelection && found.from >= anchor ? found.to : found.head;
   const next = extend ? extendedTo(state, anchor, head) : found;
@@ -107,10 +129,11 @@ function moveTo(view: EditorView, target: PageTarget, extend: boolean): void {
   // view itself has focus.
   const inside = codeAround(view, selection.$head);
   if (inside?.code.hasFocus && next instanceof TextSelection && next.$from.start() === inside.start && next.$to.start() === inside.start) {
-    inside.code.dispatch({ selection: { anchor: next.anchor - inside.start, head: next.head - inside.start }, userEvent: "select" });
+    inside.code.dispatch({ selection: movedSelection(inside.code, { pos: next.head - inside.start, assoc: 1 }, extend), userEvent: "select" });
   } else if (!next.eq(selection)) {
     view.dispatch(state.tr.setSelection(next));
   }
+  showCaretInCode(view);
 }
 
 /** Page Up and Page Down, alone and with Shift, in the document view and its

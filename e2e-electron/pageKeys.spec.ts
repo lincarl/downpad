@@ -1,5 +1,5 @@
 import { _electron as electron, expect, test, type ElectronApplication, type Page } from "@playwright/test";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 
 const projectRoot = path.resolve(import.meta.dirname, "..");
@@ -232,5 +232,88 @@ for (const [name, pane, other, line] of [
       const { top } = await turnPage(key, pane);
       await expect.poll(async () => Math.abs((await shown(other)).top - top)).toBeLessThanOrEqual(2);
     }
+  });
+}
+
+test("Page Down shows the caret in a code block that is scrolled sideways", async () => {
+  const code = Array.from({ length: 90 }, (_, index) => (index < 3 ? "x".repeat(300) : `short${index};`)).join("\n");
+  await open(text(...paragraphs(3), `\`\`\`js\n${code}\n\`\`\``, ...paragraphs(20)));
+  const scroller = page.locator(`${documentPane} .milkdown-code-block .cm-scroller`);
+  const scrolled = (): Promise<number> => scroller.evaluate((element) => element.scrollLeft);
+  const caretBesideLineNumbers = (): Promise<boolean> => scroller.evaluate((element) => {
+    const caret = element.querySelector(".cm-cursor-primary")!.getBoundingClientRect();
+    const numbers = element.querySelector(".cm-gutters")!.getBoundingClientRect();
+    return caret.left >= numbers.right - 1 && caret.left <= element.getBoundingClientRect().right;
+  });
+  await page.locator(`${documentPane} .cm-line`).nth(1).click();
+  await page.keyboard.press("End");
+  await expect.poll(scrolled).toBeGreaterThan(1000);
+  await turnPage("PageDown", ".editor-area");
+  await expect.poll(caretBesideLineNumbers).toBe(true);
+
+  // From the text above, ProseMirror hands the caret to the code block.
+  await page.locator(".editor-area").evaluate((area) => area.scrollTo(0, 0));
+  await scroller.evaluate((element) => element.scrollTo(1500, 0));
+  await page.locator(`${documentPane} .ProseMirror > p`).nth(1).click();
+  await turnPage("PageDown", ".editor-area");
+  await expect(page.locator(`${documentPane} .cm-content`)).toBeFocused();
+  await expect.poll(caretBesideLineNumbers).toBe(true);
+});
+
+test("Page Up to a document that starts with a formula whose code is hidden selects the formula", async () => {
+  await open(`$$\na+b\n$$\n\n${text(...paragraphs(20))}`);
+  const formula = page.locator(`${documentPane} .milkdown-code-block`);
+  await formula.hover();
+  await formula.locator(".preview-toggle-button").click();
+  await expect(formula.locator(".cm-content")).toBeHidden();
+  await page.locator(`${documentPane} .ProseMirror > p`).nth(1).click();
+  await page.keyboard.press("PageUp");
+  await page.keyboard.type("Z");
+  // The key replaces the selected block, as after a click on its handle.
+  await expect(formula).toHaveCount(0);
+  await expect(page.locator(`${documentPane} .ProseMirror > p`).first()).toHaveText("Z");
+  await expect(page.locator(`${documentPane} .ProseMirror`)).not.toContainText(/[^\n]Z/);
+});
+
+for (const view of ["Text", "Document"] as const) {
+  test(`Page Down and Page Up keep every cursor in ${view === "Text" ? "the Text view" : "a code block"}`, async () => {
+    const code = Array.from({ length: 200 }, (_, index) => `line ${index}`);
+    await open(`# Pages\n\n\`\`\`\n${code.join("\n")}\n\`\`\`\n`, view);
+    const pane = view === "Text" ? textPane : documentPane;
+    const scroller = view === "Text" ? textPane : ".editor-area";
+    const line = (index: number) => page.locator(`${pane} .cm-line`, { hasText: new RegExp(`^line ${index}$`) });
+    const cursors = page.locator(`${pane} .cm-cursor`);
+    /** Type `mark` and return the numbers of the lines it went in. */
+    const marked = async (mark: string): Promise<number[]> => {
+      await page.keyboard.type(mark);
+      await page.keyboard.press("ControlOrMeta+s");
+      await expect.poll(() => readFile(path.join(directory, "pages.md"), "utf8")).toContain(mark);
+      const saved = await readFile(path.join(directory, "pages.md"), "utf8");
+      return saved.split("\n").filter((row) => row.includes(mark)).map((row) => Number(row.replace(/[^\d]/g, "")));
+    };
+    await line(3).click();
+    await line(8).click({ modifiers: ["ControlOrMeta"] });
+    await expect(cursors).toHaveCount(2);
+    for (let press = 0; press < 3; press++) await turnPage("PageDown", scroller);
+    const [first, second] = await marked("X");
+    expect(first).toBeGreaterThan(60);
+    expect(second! - first!).toBe(5);
+    await page.keyboard.press("PageUp");
+    const [above, below] = await marked("Y");
+    expect(below! - above!).toBe(5);
+    expect(above).toBeLessThan(first!);
+
+    await page.locator(scroller).evaluate((element) => element.scrollTo(0, 0));
+    await line(5).click({ position: { x: 1, y: 8 } });
+    await page.locator(scroller).evaluate((element) => element.scrollTo(0, 2200));
+    await line(120).click({ modifiers: ["ControlOrMeta"], position: { x: 1, y: 8 } });
+    await page.keyboard.press("Shift+PageDown");
+    await page.keyboard.press("Delete");
+    await page.keyboard.press("ControlOrMeta+s");
+    await expect.poll(async () => (await readFile(path.join(directory, "pages.md"), "utf8")).split("\n").length).toBeLessThan(170);
+    const left = await readFile(path.join(directory, "pages.md"), "utf8");
+    // Each cursor deleted a page from its own line on.
+    for (const kept of [4, 50, 119, 170]) expect(left).toContain(`line ${kept}\n`);
+    for (const deleted of [5, 25, 120, 140]) expect(left).not.toContain(`line ${deleted}\n`);
   });
 }

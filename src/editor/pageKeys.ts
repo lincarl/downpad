@@ -1,5 +1,5 @@
 /** A box in viewport coordinates. */
-interface Box {
+export interface Box {
   left: number;
   right: number;
   top: number;
@@ -35,6 +35,9 @@ export function pageStep(height: number, mac = MAC): number {
   return Math.max(1, Math.floor(Math.max(height * 0.875, mac ? height - 40 : 0)));
 }
 
+/** The height of the middle of `box`. */
+export const middle = ({ top, bottom }: Box): number => (top + bottom) / 2;
+
 const clamp = (value: number, min: number, max: number): number => Math.max(min, Math.min(max, value));
 
 /** The nearest ancestor of `element` that scrolls vertically when its content
@@ -44,6 +47,15 @@ function scrollerOf(element: HTMLElement): HTMLElement | null {
     if (/auto|scroll/.test(getComputedStyle(node).overflowY)) return node;
   }
   return null;
+}
+
+/** Scroll `area` sideways until the caret shows, if it lies outside. `covered`
+ *  is the width at the left edge that something in front of the text takes. */
+export function scrollSidewaysTo(area: HTMLElement, caret: Box, covered = 0): void {
+  const left = area.getBoundingClientRect().left + area.clientLeft;
+  const right = left + area.clientWidth;
+  if (caret.right < left + covered) area.scrollLeft += caret.left - left - covered - INSET;
+  else if (caret.left > right) area.scrollLeft += caret.right - right + INSET;
 }
 
 /** The page that `event` turns, or null when it is not Page Up or Page Down,
@@ -73,7 +85,6 @@ export function pageTurner(editor: PagedEditor): (forward: boolean, extend: bool
     const bottom = top + height;
     const left = box.left + area.clientLeft;
     const right = left + area.clientWidth;
-    const middle = ({ top, bottom }: Box): number => (top + bottom) / 2;
 
     const start = editor.caret();
     const { dx, dy } = aimed?.selection === editor.selection() ? aimed : { dx: 0, dy: 0 };
@@ -95,8 +106,7 @@ export function pageTurner(editor: PagedEditor): (forward: boolean, extend: bool
     // Scrolling on by more than the overlap of two pages would skip content,
     // and a selected image need not show whole.
     if (Math.max(Math.abs(cutOff), caret.bottom - caret.top) < height - step) area.scrollTop += cutOff;
-    if (caret.right < left) area.scrollLeft += caret.left - left - INSET;
-    else if (caret.left > right) area.scrollLeft += caret.right - right + INSET;
+    scrollSidewaysTo(area, caret);
     caret = editor.caret();
     aimed = { selection: editor.selection(), dx: x - caret.left, dy: typeof target === "string" ? 0 : aim - middle(caret) };
     return true;
