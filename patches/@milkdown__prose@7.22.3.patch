@@ -1,0 +1,13 @@
+diff --git a/lib/style/prosemirror.css b/lib/style/prosemirror.css
+index 45c081e59b4ebfd8a3d9aab341619ae58b4e002e..8316255db25eb1a73b03fc166b353909961fc121 100644
+--- a/lib/style/prosemirror.css
++++ b/lib/style/prosemirror.css
+@@ -19,8 +19,6 @@
+   position: relative;
+ }
+ 
+-.ProseMirror-hideselection *::selection { background: transparent; }
+-.ProseMirror-hideselection *::-moz-selection { background: transparent; }
+ .ProseMirror-hideselection { caret-color: transparent; }
+ 
+ /* See https://code.haverbeke.berlin/prosemirror/prosemirror/issues/1421#issuecomment-1759320191 */

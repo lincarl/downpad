@@ -10,12 +10,14 @@ import type { RecentRowModel } from "./recentListing";
 const STAR_FILL = "#f5c400";
 const STAR_EDGE = "#d4a500";
 /** The empty star's grey edge (#b8b8b8), or the selection ink on a selected row. */
-const STAR_EMPTY_CLASS = "text-[#b8b8b8] group-has-[:focus-visible]/row:text-accent-fg/80";
+const STAR_EMPTY_CLASS = "text-[#b8b8b8] [.recent-row:has(:focus-visible)_&]:text-accent-fg/80";
 
 /** A row is selected while it, or its star, has keyboard focus. Selected text uses
- * the accent's own ink for contrast, where Mervin keeps the rest inks. */
-const SELECTED_INK = "group-has-[:focus-visible]/row:text-accent-fg";
-const SELECTED_SOFT_INK = "group-has-[:focus-visible]/row:text-accent-fg/80";
+ * the accent's own ink for contrast, where Mervin keeps the rest inks. Tailwind's
+ * `group-has-*` ends in a universal selector instead, which makes Chromium restyle
+ * the whole open document on most clicks and edits in it. */
+const SELECTED_INK = "[.recent-row:has(:focus-visible)_&]:text-accent-fg";
+const SELECTED_SOFT_INK = "[.recent-row:has(:focus-visible)_&]:text-accent-fg/80";
 const SMALL_TEXT = "block truncate text-[10px] text-ink-soft";
 
 export interface RecentRowProps {
@@ -64,7 +66,7 @@ export function RecentRow({
   return (
     <div
       className={cn(
-        "recent-row group/row flex shrink-0 cursor-pointer items-center hover:bg-row-hover has-[:focus-visible]:bg-accent",
+        "recent-row flex shrink-0 cursor-pointer items-center hover:bg-row-hover has-[:focus-visible]:bg-accent",
         hit ? "h-[88px]" : "h-16",
         missing && "missing",
       )}
