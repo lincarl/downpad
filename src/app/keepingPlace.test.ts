@@ -35,7 +35,7 @@ describe("a document's place", () => {
   it("is taken from the area and its panes, and put back onto the panes shown later", () => {
     const { editorArea } = area();
     const place = capturePlace(editorArea);
-    expect([...place]).toEqual([["area", 10], ["wysiwyg", 200], ["raw", 300]]);
+    expect([...place.tops]).toEqual([["area", 10], ["wysiwyg", 200], ["raw", 300]]);
     const built = rebuild(editorArea);
     restorePlace(editorArea, place);
     expect([editorArea.scrollTop, built.wysiwyg.scrollTop, built.raw.scrollTop]).toEqual([10, 200, 300]);
@@ -45,7 +45,7 @@ describe("a document's place", () => {
     const { editorArea, raw } = area();
     raw.hidden = true;
     const place = capturePlace(editorArea);
-    expect([...place.keys()]).toEqual(["area", "wysiwyg"]);
+    expect([...place.tops.keys()]).toEqual(["area", "wysiwyg"]);
     raw.hidden = false;
     raw.scrollTop = 40;
     restorePlace(editorArea, place);
@@ -60,6 +60,59 @@ describe("a document's place", () => {
     wysiwyg.scrollTop = 0;
     restorePlace(editorArea, place);
     expect([wysiwyg.scrollTop, raw.scrollTop]).toEqual([200, 40]);
+  });
+});
+
+describe("the place in a document the editor area scrolls", () => {
+  /** An editor area 500px tall whose document has a block for each entry, its
+   *  text and its height, from the top down. */
+  function scrolled(blocks: [text: string, height: number][]) {
+    const editorArea = document.createElement("div");
+    editorArea.innerHTML = '<div class="editor-pane editor-pane-wysiwyg"><div class="ProseMirror"></div></div>';
+    editorArea.getBoundingClientRect = () => new DOMRect(0, 100, 800, 500);
+    const show = (next: [text: string, height: number][]) => {
+      let above = 0;
+      editorArea.querySelector(".ProseMirror")!.replaceChildren(...next.map(([text, height]) => {
+        const block = document.createElement("p");
+        const start = above;
+        above += height;
+        block.textContent = text;
+        block.getBoundingClientRect = () => new DOMRect(0, 100 + start - editorArea.scrollTop, 800, height);
+        return block;
+      }));
+    };
+    show(blocks);
+    return { editorArea, show };
+  }
+
+  it("is the block that was at the top, also when new editors give the blocks above it other heights", () => {
+    const { editorArea, show } = scrolled([["Table", 4000], ["Same", 100], ["Here", 300], ["Same", 100]]);
+    editorArea.scrollTop = 4050;
+    const place = capturePlace(editorArea);
+    show([["Table", 3100], ["Same", 100], ["Here", 300], ["Same", 100]]);
+    editorArea.scrollTop = 0;
+    restorePlace(editorArea, place);
+    // 50px into the second block, as before.
+    expect(editorArea.scrollTop).toBe(3150);
+  });
+
+  it("is the next block that shows when the one at the top is gone", () => {
+    const { editorArea, show } = scrolled([["First", 1000], ["Changed", 200], ["Here", 300]]);
+    editorArea.scrollTop = 1050;
+    const place = capturePlace(editorArea);
+    show([["First", 1000], ["Changed by them", 260], ["Here", 300]]);
+    restorePlace(editorArea, place);
+    expect(editorArea.scrollTop).toBe(1110);
+  });
+
+  it("is the distance from the top when no block that showed is left", () => {
+    const { editorArea, show } = scrolled([["Old", 2000]]);
+    editorArea.scrollTop = 700;
+    const place = capturePlace(editorArea);
+    show([["New", 2000]]);
+    editorArea.scrollTop = 0;
+    restorePlace(editorArea, place);
+    expect(editorArea.scrollTop).toBe(700);
   });
 });
 

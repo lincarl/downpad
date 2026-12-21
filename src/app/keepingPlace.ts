@@ -4,18 +4,61 @@
 import type { EditorHost } from "../editor/EditorHost";
 import type { Store } from "../state/store";
 
+/** A block of the document that shows, and how far below the top of the editor
+ *  area it starts. */
+interface ShownBlock {
+  index: number;
+  text: string;
+  offset: number;
+}
+
 /** Where the editor area and each pane shown in it are scrolled. */
-export type Place = ReadonlyMap<string, number>;
+export interface Place {
+  tops: ReadonlyMap<string, number>;
+  /** The blocks that show while the editor area scrolls the document, from the
+   *  top down. New editors only estimate the heights of blocks off screen
+   *  (offscreenBlocks.ts), so the same distance from the top can be another
+   *  part of the document there. */
+  blocks: readonly ShownBlock[];
+}
 
 const panes = (editorArea: HTMLElement): HTMLElement[] =>
   [editorArea, ...editorArea.querySelectorAll<HTMLElement>(".editor-pane:not([hidden])")];
 const part = (editorArea: HTMLElement, element: HTMLElement): string =>
   element === editorArea ? "area" : element.classList.contains("editor-pane-raw") ? "raw" : "wysiwyg";
 
+const documentBlocks = (editorArea: HTMLElement): Element[] =>
+  [...editorArea.querySelectorAll(".editor-pane-wysiwyg:not([hidden]) .ProseMirror > :not(.prosemirror-virtual-cursor)")];
+
+function shownBlocks(editorArea: HTMLElement): ShownBlock[] {
+  if (editorArea.scrollTop === 0) return [];
+  const { top, bottom } = editorArea.getBoundingClientRect();
+  return documentBlocks(editorArea).flatMap((block, index) => {
+    const box = block.getBoundingClientRect();
+    return box.bottom > top && box.top < bottom ? [{ index, text: block.textContent, offset: box.top - top }] : [];
+  });
+}
+
+/** The place's topmost block that the document still has, or the one nearest
+ *  to where it was when several have its text. */
+function findBlock(editorArea: HTMLElement, shown: readonly ShownBlock[]): { block: Element; offset: number } | null {
+  const blocks = documentBlocks(editorArea);
+  for (const { index, text, offset } of shown) {
+    for (let away = 0; away < Math.max(index + 1, blocks.length - index); away += 1) {
+      const block = [blocks[index - away], blocks[index + away]].find((candidate) => candidate?.textContent === text);
+      if (block) return { block, offset };
+    }
+  }
+  return null;
+}
+
 /** Where the editor area and its panes are scrolled now. A hidden area, as
  *  behind the Recent view, measures as not scrolled. */
 export function capturePlace(editorArea: HTMLElement): Place {
-  return new Map(panes(editorArea).map((element) => [part(editorArea, element), element.scrollTop]));
+  return {
+    tops: new Map(panes(editorArea).map((element) => [part(editorArea, element), element.scrollTop])),
+    blocks: shownBlocks(editorArea),
+  };
 }
 
 /** Scroll the editor area and the panes it shows now to `place`, and once
@@ -26,9 +69,11 @@ export function restorePlace(editorArea: HTMLElement, place: Place, still: () =>
   const restore = (): void => {
     if (!still()) return;
     for (const element of panes(editorArea)) {
-      const top = place.get(part(editorArea, element));
+      const top = place.tops.get(part(editorArea, element));
       if (top !== undefined) element.scrollTop = top;
     }
+    const found = findBlock(editorArea, place.blocks);
+    if (found) editorArea.scrollTop += found.block.getBoundingClientRect().top - editorArea.getBoundingClientRect().top - found.offset;
   };
   restore();
   requestAnimationFrame(restore);

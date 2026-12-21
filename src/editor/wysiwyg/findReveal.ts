@@ -14,6 +14,7 @@ import { Decoration, EditorView as CodeMirror, ViewPlugin, type DecorationSet } 
 import type { EditorState, PluginView } from "@milkdown/kit/prose/state";
 import type { EditorView } from "@milkdown/kit/prose/view";
 import type { MatchRange } from "./findEngine";
+import { showBlockAt } from "./offscreenBlocks";
 
 /** The find plugin's matches as document positions, with the 0-based index of the current one. */
 interface Matches {
@@ -124,6 +125,7 @@ function showCodeBlockMatches(view: EditorView, matches: Matches | undefined): v
 export function revealMatch(view: EditorView, range: MatchRange): void {
   awaitingEditor.delete(view);
   beforeScroll.get(view)?.();
+  showBlockAt(view, range.from);
   if (revealCodeBlockMatch(view, range)) return;
   const start = view.coordsAtPos(range.from, 1);
   const end = view.coordsAtPos(range.to, -1);

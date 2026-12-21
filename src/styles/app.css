@@ -591,6 +591,13 @@ body {
   margin-top: var(--md-row-gap) !important;
 }
 
+/* The split lays out every block, since its row alignment measures them all.
+   Only !important overrides the animation that skips large blocks off screen
+   (offscreenBlocks.ts). */
+.editor-area.split .editor-pane-wysiwyg .ProseMirror > * {
+  content-visibility: visible !important;
+}
+
 /* One pane per (tab, view); the inactive ones are kept alive (to preserve undo,
    §5.19) but hidden. A visible pane fills the available width by default. */
 .editor-pane {

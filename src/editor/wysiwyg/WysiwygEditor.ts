@@ -81,6 +81,7 @@ import { decidedDoc, decideTypedMark, mathDelimiters } from "./mathDelimiters";
 import { linkEdges } from "./linkEdges";
 import { excludeCodeBlockSpellcheck, excludeInlineCodeSpellcheck } from "./spellcheck";
 import { docAlignedPane, rowSpacing } from "./rowAlignment";
+import { offscreenBlocks } from "./offscreenBlocks";
 import type { AlignedPane } from "../splitAlign";
 import { documentSpelling } from "./liveSpelling";
 import {
@@ -391,6 +392,7 @@ export class WysiwygEditor {
     // Blank space above blocks that lines them up with the Markdown pane in
     // the split (splitAlign.ts).
     this.crepe.editor.use(rowSpacing);
+    this.crepe.editor.use(offscreenBlocks);
     // Report document edits once typing pauses. Downpad keeps its own timer
     // rather than Milkdown's listener plugin, which compares against the
     // document it last reported itself. After `reportPendingChange`, an undo back
