@@ -25,6 +25,10 @@ and newer Mermaid syntax may not render. Its version has a release-age exception
   replaces the corresponding part of the old patch.
 - Milkdown 7.22.3 remains current. Its component patch still fixes link preview
   targeting, link edit ranges, and deferred list selection restoration.
+- Milkdown's prose patch removes ProseMirror's `.ProseMirror-hideselection
+  *::selection` rules. They match every element, so Chromium restyled the whole
+  document each time a block or table cells were selected or deselected. Crepe
+  already hides the text selection inside each selected block and cell.
 - Version-specific release-age exceptions permit the reviewed recent KaTeX,
   ProseMirror, and jsdom selector releases. The general pnpm release-age policy
   remains enabled.

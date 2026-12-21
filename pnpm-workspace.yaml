@@ -8,6 +8,7 @@ allowBuilds:
   esbuild: true
 patchedDependencies:
   '@milkdown/components@7.22.3': patches/@milkdown__components@7.22.3.patch
+  '@milkdown/prose@7.22.3': patches/@milkdown__prose@7.22.3.patch
   prosemirror-view@1.42.8: patches/prosemirror-view@1.42.8.patch
 overrides:
   # Keep the editor on the release targeted by its selection fixes.

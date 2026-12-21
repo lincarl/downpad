@@ -752,7 +752,16 @@ body {
    the default page width the Document view keeps 120px in windows 1000px and
    wider. A fixed page width below 688px narrows the padding in every window. */
 .editor-host .milkdown .ProseMirror {
+  /* Crepe gives the caret it draws this color only while the document has
+     focus. The color is inherited, so changing it with the focus restyles the
+     whole document. Keep it set, and hide the caret below instead. */
+  --prosemirror-virtual-cursor-color: var(--crepe-color-outline);
+
   padding-inline: clamp(58px, (100% - 400px) / 2, 120px);
+}
+
+.editor-host .milkdown .ProseMirror:not(.ProseMirror-focused) .prosemirror-virtual-cursor {
+  visibility: hidden;
 }
 
 /* Crepe's reset.css pins absolute px font-sizes on the ProseMirror headings and

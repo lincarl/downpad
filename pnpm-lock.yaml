@@ -168,6 +168,7 @@ overrides:
 
 patchedDependencies:
   '@milkdown/components@7.22.3': bc7e271013ee5317cbd2f39def820ac45d7761db2e3260c70d7192000be25ed2
+  '@milkdown/prose@7.22.3': 8e0efd9089a86976e1b15ead9fa0d863195965cf0b5b8feb0b1a941dbbf3ae89
   prosemirror-view@1.42.8: 8b58a67c647850b58f92d3bcbbbf6ed78872df245a2d3530584c1ebb6aab8f4c
 
 importers:
@@ -4608,7 +4609,7 @@ snapshots:
       '@milkdown/plugin-tooltip': 7.22.3(supports-color@10.2.2)
       '@milkdown/preset-commonmark': 7.22.3(supports-color@10.2.2)
       '@milkdown/preset-gfm': 7.22.3(supports-color@10.2.2)
-      '@milkdown/prose': 7.22.3
+      '@milkdown/prose': 7.22.3(patch_hash=8e0efd9089a86976e1b15ead9fa0d863195965cf0b5b8feb0b1a941dbbf3ae89)
       '@milkdown/transformer': 7.22.3(supports-color@10.2.2)
       '@milkdown/utils': 7.22.3(supports-color@10.2.2)
       '@types/lodash-es': 4.17.12
@@ -4626,7 +4627,7 @@ snapshots:
     dependencies:
       '@milkdown/ctx': 7.22.3
       '@milkdown/exception': 7.22.3
-      '@milkdown/prose': 7.22.3
+      '@milkdown/prose': 7.22.3(patch_hash=8e0efd9089a86976e1b15ead9fa0d863195965cf0b5b8feb0b1a941dbbf3ae89)
       '@milkdown/transformer': 7.22.3(supports-color@10.2.2)
       remark-parse: 11.0.0(supports-color@10.2.2)
       remark-stringify: 11.0.0
@@ -4686,7 +4687,7 @@ snapshots:
       '@milkdown/plugin-upload': 7.22.3(supports-color@10.2.2)
       '@milkdown/preset-commonmark': 7.22.3(supports-color@10.2.2)
       '@milkdown/preset-gfm': 7.22.3(supports-color@10.2.2)
-      '@milkdown/prose': 7.22.3
+      '@milkdown/prose': 7.22.3(patch_hash=8e0efd9089a86976e1b15ead9fa0d863195965cf0b5b8feb0b1a941dbbf3ae89)
       '@milkdown/transformer': 7.22.3(supports-color@10.2.2)
       '@milkdown/utils': 7.22.3(supports-color@10.2.2)
     transitivePeerDependencies:
@@ -4701,7 +4702,7 @@ snapshots:
       '@floating-ui/dom': 1.8.0
       '@milkdown/core': 7.22.3(supports-color@10.2.2)
       '@milkdown/ctx': 7.22.3
-      '@milkdown/prose': 7.22.3
+      '@milkdown/prose': 7.22.3(patch_hash=8e0efd9089a86976e1b15ead9fa0d863195965cf0b5b8feb0b1a941dbbf3ae89)
       '@milkdown/utils': 7.22.3(supports-color@10.2.2)
       '@types/lodash-es': 4.17.12
       lodash-es: 4.18.1
@@ -4712,7 +4713,7 @@ snapshots:
     dependencies:
       '@milkdown/core': 7.22.3(supports-color@10.2.2)
       '@milkdown/ctx': 7.22.3
-      '@milkdown/prose': 7.22.3
+      '@milkdown/prose': 7.22.3(patch_hash=8e0efd9089a86976e1b15ead9fa0d863195965cf0b5b8feb0b1a941dbbf3ae89)
       '@milkdown/utils': 7.22.3(supports-color@10.2.2)
     transitivePeerDependencies:
       - supports-color
@@ -4720,7 +4721,7 @@ snapshots:
   '@milkdown/plugin-cursor@7.22.3(supports-color@10.2.2)':
     dependencies:
       '@milkdown/ctx': 7.22.3
-      '@milkdown/prose': 7.22.3
+      '@milkdown/prose': 7.22.3(patch_hash=8e0efd9089a86976e1b15ead9fa0d863195965cf0b5b8feb0b1a941dbbf3ae89)
       '@milkdown/utils': 7.22.3(supports-color@10.2.2)
       prosemirror-drop-indicator: 0.1.4
     transitivePeerDependencies:
@@ -4730,7 +4731,7 @@ snapshots:
     dependencies:
       '@milkdown/core': 7.22.3(supports-color@10.2.2)
       '@milkdown/ctx': 7.22.3
-      '@milkdown/prose': 7.22.3
+      '@milkdown/prose': 7.22.3(patch_hash=8e0efd9089a86976e1b15ead9fa0d863195965cf0b5b8feb0b1a941dbbf3ae89)
       '@milkdown/transformer': 7.22.3(supports-color@10.2.2)
       '@milkdown/utils': 7.22.3(supports-color@10.2.2)
     transitivePeerDependencies:
@@ -4740,7 +4741,7 @@ snapshots:
     dependencies:
       '@milkdown/core': 7.22.3(supports-color@10.2.2)
       '@milkdown/ctx': 7.22.3
-      '@milkdown/prose': 7.22.3
+      '@milkdown/prose': 7.22.3(patch_hash=8e0efd9089a86976e1b15ead9fa0d863195965cf0b5b8feb0b1a941dbbf3ae89)
       '@milkdown/utils': 7.22.3(supports-color@10.2.2)
     transitivePeerDependencies:
       - supports-color
@@ -4748,7 +4749,7 @@ snapshots:
   '@milkdown/plugin-indent@7.22.3(supports-color@10.2.2)':
     dependencies:
       '@milkdown/ctx': 7.22.3
-      '@milkdown/prose': 7.22.3
+      '@milkdown/prose': 7.22.3(patch_hash=8e0efd9089a86976e1b15ead9fa0d863195965cf0b5b8feb0b1a941dbbf3ae89)
       '@milkdown/utils': 7.22.3(supports-color@10.2.2)
     transitivePeerDependencies:
       - supports-color
@@ -4757,7 +4758,7 @@ snapshots:
     dependencies:
       '@milkdown/core': 7.22.3(supports-color@10.2.2)
       '@milkdown/ctx': 7.22.3
-      '@milkdown/prose': 7.22.3
+      '@milkdown/prose': 7.22.3(patch_hash=8e0efd9089a86976e1b15ead9fa0d863195965cf0b5b8feb0b1a941dbbf3ae89)
       '@types/lodash-es': 4.17.12
       lodash-es: 4.18.1
     transitivePeerDependencies:
@@ -4767,7 +4768,7 @@ snapshots:
     dependencies:
       '@floating-ui/dom': 1.8.0
       '@milkdown/ctx': 7.22.3
-      '@milkdown/prose': 7.22.3
+      '@milkdown/prose': 7.22.3(patch_hash=8e0efd9089a86976e1b15ead9fa0d863195965cf0b5b8feb0b1a941dbbf3ae89)
       '@milkdown/utils': 7.22.3(supports-color@10.2.2)
       '@types/lodash-es': 4.17.12
       lodash-es: 4.18.1
@@ -4779,7 +4780,7 @@ snapshots:
       '@milkdown/core': 7.22.3(supports-color@10.2.2)
       '@milkdown/ctx': 7.22.3
       '@milkdown/plugin-diff': 7.22.3(supports-color@10.2.2)
-      '@milkdown/prose': 7.22.3
+      '@milkdown/prose': 7.22.3(patch_hash=8e0efd9089a86976e1b15ead9fa0d863195965cf0b5b8feb0b1a941dbbf3ae89)
       '@milkdown/utils': 7.22.3(supports-color@10.2.2)
     transitivePeerDependencies:
       - supports-color
@@ -4788,7 +4789,7 @@ snapshots:
     dependencies:
       '@floating-ui/dom': 1.8.0
       '@milkdown/ctx': 7.22.3
-      '@milkdown/prose': 7.22.3
+      '@milkdown/prose': 7.22.3(patch_hash=8e0efd9089a86976e1b15ead9fa0d863195965cf0b5b8feb0b1a941dbbf3ae89)
       '@milkdown/utils': 7.22.3(supports-color@10.2.2)
       '@types/lodash-es': 4.17.12
       lodash-es: 4.18.1
@@ -4798,7 +4799,7 @@ snapshots:
   '@milkdown/plugin-trailing@7.22.3(supports-color@10.2.2)':
     dependencies:
       '@milkdown/ctx': 7.22.3
-      '@milkdown/prose': 7.22.3
+      '@milkdown/prose': 7.22.3(patch_hash=8e0efd9089a86976e1b15ead9fa0d863195965cf0b5b8feb0b1a941dbbf3ae89)
       '@milkdown/utils': 7.22.3(supports-color@10.2.2)
     transitivePeerDependencies:
       - supports-color
@@ -4808,7 +4809,7 @@ snapshots:
       '@milkdown/core': 7.22.3(supports-color@10.2.2)
       '@milkdown/ctx': 7.22.3
       '@milkdown/exception': 7.22.3
-      '@milkdown/prose': 7.22.3
+      '@milkdown/prose': 7.22.3(patch_hash=8e0efd9089a86976e1b15ead9fa0d863195965cf0b5b8feb0b1a941dbbf3ae89)
       '@milkdown/utils': 7.22.3(supports-color@10.2.2)
     transitivePeerDependencies:
       - supports-color
@@ -4818,7 +4819,7 @@ snapshots:
       '@milkdown/core': 7.22.3(supports-color@10.2.2)
       '@milkdown/ctx': 7.22.3
       '@milkdown/exception': 7.22.3
-      '@milkdown/prose': 7.22.3
+      '@milkdown/prose': 7.22.3(patch_hash=8e0efd9089a86976e1b15ead9fa0d863195965cf0b5b8feb0b1a941dbbf3ae89)
       '@milkdown/transformer': 7.22.3(supports-color@10.2.2)
       '@milkdown/utils': 7.22.3(supports-color@10.2.2)
       remark-inline-links: 7.0.0
@@ -4833,7 +4834,7 @@ snapshots:
       '@milkdown/ctx': 7.22.3
       '@milkdown/exception': 7.22.3
       '@milkdown/preset-commonmark': 7.22.3(supports-color@10.2.2)
-      '@milkdown/prose': 7.22.3
+      '@milkdown/prose': 7.22.3(patch_hash=8e0efd9089a86976e1b15ead9fa0d863195965cf0b5b8feb0b1a941dbbf3ae89)
       '@milkdown/transformer': 7.22.3(supports-color@10.2.2)
       '@milkdown/utils': 7.22.3(supports-color@10.2.2)
       prosemirror-safari-ime-span: 1.0.2
@@ -4841,7 +4842,7 @@ snapshots:
     transitivePeerDependencies:
       - supports-color
 
-  '@milkdown/prose@7.22.3':
+  '@milkdown/prose@7.22.3(patch_hash=8e0efd9089a86976e1b15ead9fa0d863195965cf0b5b8feb0b1a941dbbf3ae89)':
     dependencies:
       '@milkdown/exception': 7.22.3
       prosemirror-changeset: 2.4.4
@@ -4861,7 +4862,7 @@ snapshots:
   '@milkdown/transformer@7.22.3(supports-color@10.2.2)':
     dependencies:
       '@milkdown/exception': 7.22.3
-      '@milkdown/prose': 7.22.3
+      '@milkdown/prose': 7.22.3(patch_hash=8e0efd9089a86976e1b15ead9fa0d863195965cf0b5b8feb0b1a941dbbf3ae89)
       remark: 15.0.1(supports-color@10.2.2)
       unified: 11.0.5
     transitivePeerDependencies:
@@ -4872,7 +4873,7 @@ snapshots:
       '@milkdown/core': 7.22.3(supports-color@10.2.2)
       '@milkdown/ctx': 7.22.3
       '@milkdown/exception': 7.22.3
-      '@milkdown/prose': 7.22.3
+      '@milkdown/prose': 7.22.3(patch_hash=8e0efd9089a86976e1b15ead9fa0d863195965cf0b5b8feb0b1a941dbbf3ae89)
       '@milkdown/transformer': 7.22.3(supports-color@10.2.2)
       nanoid: 6.0.2
     transitivePeerDependencies:

@@ -2746,6 +2746,80 @@ test("after a press or drag on the block handle from anywhere, the next key repl
   await expect.poll(() => readFile(file, "utf8")).toBe(["B", "First.", code("alpha"), "A", "C", "D", "Last line."].join("\n\n") + "\n");
 });
 
+/** The most elements that Chromium restyled in one pass during `action` and
+ *  the two frames after it. */
+async function restyledBy(action: () => Promise<unknown>): Promise<number> {
+  const session = await page.context().newCDPSession(page);
+  let most = 0;
+  session.on("Tracing.dataCollected", ({ value }) => {
+    // Playwright types every field of a trace event as a string.
+    for (const event of value as unknown as { name: string; args?: { elementCount?: number } }[]) {
+      if (event.name === "UpdateLayoutTree") most = Math.max(most, event.args?.elementCount ?? 0);
+    }
+  });
+  await session.send("Tracing.start", { transferMode: "ReportEvents", traceConfig: { includedCategories: ["devtools.timeline"], excludedCategories: ["*"] } });
+  await action();
+  await twoFrames();
+  const complete = new Promise((resolve) => session.once("Tracing.tracingComplete", resolve));
+  await session.send("Tracing.end");
+  await complete;
+  await session.detach();
+  return most;
+}
+
+test("clicks, keys, selections and focus changes restyle only a part of the document", async () => {
+  // Each of these restyled every element, which froze a large document for
+  // seconds, so the test counts elements rather than time.
+  const file = path.join(directory, "restyle.md");
+  const rows = Array.from({ length: 80 }, (_, row) => `| a${row} | b${row} | c${row} |`);
+  await writeFile(file, ["First line.", "Second line.", ["| A | B | C |", "| --- | --- | --- |", ...rows].join("\n")].join("\n\n") + "\n");
+  await launch(file);
+  const documentView = page.locator(".milkdown .ProseMirror");
+  await expect(documentView.locator("tr")).toHaveCount(81);
+  const all = await documentView.evaluate((element) => element.querySelectorAll("*").length);
+  const paragraph = documentView.locator("p", { hasText: "First line." });
+  const first = await centerOf(paragraph);
+  const second = await centerOf(documentView.locator("p", { hasText: "Second line." }));
+  const cell = (text: string) => centerOf(documentView.locator("td", { hasText: new RegExp(`^${text}$`) }));
+  const from = await cell("a1");
+  const to = await cell("b2");
+  const handle = page.locator(".milkdown-block-handle[data-show=true] .operation-item").last();
+  const restyled: Record<string, number> = {};
+  const measure = async (name: string, action: () => Promise<unknown>) => { restyled[name] = await restyledBy(action); };
+
+  await measure("click", () => page.mouse.click(first.x, first.y));
+  await measure("first key", () => page.keyboard.press("ArrowLeft"));
+  await measure("typing", () => page.keyboard.type("x"));
+  await measure("Enter", () => page.keyboard.press("Enter"));
+  await measure("Backspace", () => page.keyboard.press("Backspace"));
+  await expect(documentView.locator(":scope > p").nth(1)).toHaveText("Second line.");
+  await page.mouse.move(second.x, second.y, { steps: 4 });
+  await expect.poll(async () => Math.abs((await centerOf(handle)).y - second.y) < 8).toBe(true);
+  const grip = await centerOf(handle);
+  await measure("block selection", () => page.mouse.click(grip.x, grip.y));
+  await expect(documentView.locator(".ProseMirror-selectednode")).toHaveText("Second line.");
+  await measure("click in a cell", () => page.mouse.click(from.x, from.y));
+  await measure("cell selection", async () => {
+    await page.mouse.move(from.x, from.y);
+    await page.mouse.down();
+    await page.mouse.move(to.x, to.y, { steps: 4 });
+    await page.mouse.up();
+  });
+  await expect(documentView.locator(".selectedCell")).toHaveCount(4);
+  await measure("click after a cell selection", () => page.mouse.click(first.x, first.y));
+  await expect(documentView.locator(".selectedCell")).toHaveCount(0);
+  await measure("focus leaves", () => page.keyboard.press("ControlOrMeta+f"));
+  await expect(documentView).not.toBeFocused();
+  await expect(documentView.locator(".prosemirror-virtual-cursor")).toBeHidden();
+  await measure("focus returns", () => page.mouse.click(first.x, first.y));
+  await expect(documentView).toBeFocused();
+  await expect(documentView.locator(".prosemirror-virtual-cursor")).toBeVisible();
+
+  const whole = await restyledBy(() => documentView.evaluate((element) => { element.style.letterSpacing = "1px"; }));
+  expect(whole).toBeGreaterThanOrEqual(all);
+  expect(Object.entries(restyled).filter(([, count]) => count > all / 2)).toEqual([]);
+});
+
 test("the block handle hides when the document changes width, so a click on a bullet or a task's box right after a switch of view reaches it", async () => {
   const file = path.join(directory, "block-handle-resize.md");
   // Headings around the lists are taller in the document than their Markdown
