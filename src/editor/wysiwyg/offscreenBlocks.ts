@@ -74,6 +74,8 @@ class OffscreenBlocks {
    *  a scroll to it. Laid out after the scroll, they could push it off screen,
    *  and a skipped block does not let the page scroll sideways. */
   show(block: Element): void {
+    // A hidden document has no layout, so every block would count as near.
+    if (this.view.dom.clientHeight === 0) return;
     const reach = (this.area?.clientHeight ?? 0) * NEAR;
     const { top, bottom } = block.getBoundingClientRect();
     const around = [block];

@@ -6,20 +6,34 @@ import type { EditorHost } from "../editor/EditorHost";
 import { blocksOf } from "../editor/wysiwyg/offscreenBlocks";
 import type { Store } from "../state/store";
 
-/** The part of a document that shows while the editor area scrolls it. New
- *  editors only estimate the heights of blocks off screen (offscreenBlocks.ts),
- *  so the same distance from the top can be another part of the document there. */
-interface ShownPart {
-  doc: ProseNode;
-  /** The blocks on screen from the top down, and how far below the top of the
-   *  editor area each starts. */
-  blocks: readonly { index: number; offset: number }[];
+/** What a block says, without its node, which would keep the whole document and
+ *  its editor in memory. */
+interface BlockText {
+  type: string;
+  size: number;
+  text: string;
+  /** The attributes of a block without text, which tell images apart. */
+  attrs: string;
+}
+
+/** A block on screen, how far below the top of the editor area it starts, and
+ *  the blocks beside it. */
+interface ShownBlock {
+  index: number;
+  offset: number;
+  block: BlockText;
+  above: BlockText | null;
+  below: BlockText | null;
 }
 
 /** Where the editor area and each pane shown in it are scrolled. */
 export interface Place {
   tops: ReadonlyMap<string, number>;
-  shown: ShownPart | null;
+  /** The blocks on screen from the top down, while the editor area scrolls the
+   *  document. New editors only estimate the heights of blocks off screen
+   *  (offscreenBlocks.ts), so the same distance from the top can be another
+   *  part of the document there. */
+  shown: readonly ShownBlock[];
 }
 
 const panes = (editorArea: HTMLElement): HTMLElement[] =>
@@ -32,57 +46,70 @@ const shownDocument = (editorArea: HTMLElement): ReturnType<typeof blocksOf> => 
   return editor ? blocksOf(editor) : undefined;
 };
 
-function shownPart(editorArea: HTMLElement): ShownPart | null {
+const blockText = (node: ProseNode): BlockText => ({
+  type: node.type.name,
+  size: node.nodeSize,
+  text: node.textContent,
+  attrs: node.textContent ? "" : JSON.stringify(node.attrs),
+});
+
+/** The block of `doc` at `index`, which starts `offset` below the top. */
+export function shownBlock(doc: ProseNode, index: number, offset: number): ShownBlock {
+  const beside = (at: number): BlockText | null => {
+    const node = doc.maybeChild(at);
+    return node && blockText(node);
+  };
+  return { index, offset, block: blockText(doc.child(index)), above: beside(index - 1), below: beside(index + 1) };
+}
+
+function shownBlocks(editorArea: HTMLElement): ShownBlock[] {
   const shown = shownDocument(editorArea);
-  if (!shown || editorArea.scrollTop === 0) return null;
+  if (!shown || editorArea.scrollTop === 0) return [];
   const { top, bottom } = editorArea.getBoundingClientRect();
-  const blocks = [...shown.blocks()].flatMap(([block], index) => {
-    const box = block.getBoundingClientRect();
-    return box.bottom > top && box.top < bottom ? [{ index, offset: box.top - top }] : [];
+  return [...shown.blocks()].flatMap(([element], index) => {
+    const box = element.getBoundingClientRect();
+    return box.bottom > top && box.top < bottom ? [shownBlock(shown.doc, index, box.top - top)] : [];
   });
-  return { doc: shown.doc, blocks };
 }
 
-/** Whether two blocks say the same, or neither is there. Each editor has a
- *  schema of its own, so their nodes are never equal. */
-function sameBlock(a: ProseNode | null, b: ProseNode | null): boolean {
-  if (!a || !b) return a === b;
-  if (a.type.name !== b.type.name || a.nodeSize !== b.nodeSize || a.textContent !== b.textContent) return false;
-  // Only their attributes tell images apart.
-  return a.textContent !== "" || JSON.stringify(a.attrs) === JSON.stringify(b.attrs);
+/** Whether `node` still says `block`, or neither is there. */
+function saysSame(block: BlockText | null, node: ProseNode | null): boolean {
+  if (!block || !node) return block === node;
+  if (block.type !== node.type.name || block.size !== node.nodeSize || block.text !== node.textContent) return false;
+  return block.text !== "" || block.attrs === JSON.stringify(node.attrs);
 }
 
-/** Which of `blocks`, taken in `before`, to hold in place, and its index in
- *  `after`: a block between the same neighbours, or else one with the same
- *  text, or else the one that took the place of the block at the top. */
-export function heldBlock(before: ProseNode, after: ProseNode, blocks: ShownPart["blocks"]): { index: number; offset: number } | null {
+/** Which of `blocks` to hold in place, and its index in `doc`: the topmost one
+ *  that `doc` still has, or else the block that took the place of the first.
+ *  Of several with the same text it is the one with the same neighbours, or
+ *  else the nearest. A block without text needs a neighbour to be found. */
+export function heldBlock(blocks: readonly ShownBlock[], doc: ProseNode): { index: number; offset: number } | null {
   const [first] = blocks;
-  if (!first || before === after) return first ?? null;
-  const same = (index: number, at: number): boolean => sameBlock(before.maybeChild(index), after.maybeChild(at));
+  if (!first) return null;
   const nearest = (index: number, fits: (at: number) => boolean): number | undefined => {
-    for (let away = 0; away < Math.max(index + 1, after.childCount - index); away += 1) {
-      const found = [index - away, index + away].find((at) => at >= 0 && at < after.childCount && fits(at));
+    for (let away = 0; away < Math.max(index + 1, doc.childCount - index); away += 1) {
+      const found = [index - away, index + away].find((at) => at >= 0 && at < doc.childCount && fits(at));
       if (found !== undefined) return found;
     }
     return undefined;
   };
-  for (const { index, offset } of blocks) {
-    const at = nearest(index, (at) => same(index, at) && same(index - 1, at - 1) && same(index + 1, at + 1));
-    if (at !== undefined) return { index: at, offset };
+  const above = (shown: ShownBlock, at: number): boolean => saysSame(shown.above, doc.maybeChild(at - 1));
+  const below = (shown: ShownBlock, at: number): boolean => saysSame(shown.below, doc.maybeChild(at + 1));
+  for (const shown of blocks) {
+    const same = (at: number): boolean => saysSame(shown.block, doc.child(at));
+    const at = nearest(shown.index, (at) => same(at) && above(shown, at) && below(shown, at))
+      ?? nearest(shown.index, (at) => same(at) && (above(shown, at) || below(shown, at)))
+      ?? (shown.block.text ? nearest(shown.index, same) : undefined);
+    if (at !== undefined) return { index: at, offset: shown.offset };
   }
-  for (const { index, offset } of blocks) {
-    const at = before.child(index).textContent ? nearest(index, (at) => same(index, at)) : undefined;
-    if (at !== undefined) return { index: at, offset };
-  }
-  const { type } = before.child(first.index);
-  const at = nearest(first.index, (at) => after.child(at).type.name === type.name && (same(first.index - 1, at - 1) || same(first.index + 1, at + 1)));
-  return { index: at ?? Math.min(first.index, after.childCount - 1), offset: first.offset };
+  const at = nearest(first.index, (at) => doc.child(at).type.name === first.block.type && (above(first, at) || below(first, at)));
+  return { index: at ?? Math.min(first.index, doc.childCount - 1), offset: first.offset };
 }
 
-/** Scroll to the part of the document that showed. */
-function restorePart(editorArea: HTMLElement, { doc, blocks }: ShownPart): void {
+/** Scroll to the blocks that showed. */
+function restoreShown(editorArea: HTMLElement, blocks: readonly ShownBlock[]): void {
   const shown = shownDocument(editorArea);
-  const held = shown && heldBlock(doc, shown.doc, blocks);
+  const held = shown && heldBlock(blocks, shown.doc);
   const block = held && [...shown.blocks()][held.index]?.[0];
   if (!block) return;
   // A place deep in a table can lie below the table's estimated height.
@@ -95,7 +122,7 @@ function restorePart(editorArea: HTMLElement, { doc, blocks }: ShownPart): void 
 export function capturePlace(editorArea: HTMLElement): Place {
   return {
     tops: new Map(panes(editorArea).map((element) => [part(editorArea, element), element.scrollTop])),
-    shown: shownPart(editorArea),
+    shown: shownBlocks(editorArea),
   };
 }
 
@@ -110,7 +137,7 @@ export function restorePlace(editorArea: HTMLElement, place: Place, still: () =>
       const top = place.tops.get(part(editorArea, element));
       if (top !== undefined) element.scrollTop = top;
     }
-    if (place.shown) restorePart(editorArea, place.shown);
+    restoreShown(editorArea, place.shown);
   };
   restore();
   requestAnimationFrame(restore);

@@ -214,6 +214,44 @@ for (const { reading, block, line } of [
   });
 }
 
+test("a long document that Get latest changed stays mostly unlaid out when the Recent view comes right after", async () => {
+  const long = ["# Notes", "First paragraph.", ...Array.from({ length: 40 }, (_, table) => wideTable(`T${table + 1}R`, 10))].join("\n\n") + "\n";
+  await pushTheirs(long);
+  git(mine, "pull", "--quiet", "--ff-only");
+  await pushTheirs(long.replace("First paragraph.", "Their first paragraph."));
+  await launch();
+  const getLatest = await hold("git_get_latest");
+  await open(path.join(mine, "notes.md"));
+  await getLatest.held();
+  const area = page.locator(".editor-area");
+  const topCell = () => area.evaluate((area) => {
+    const { top } = area.getBoundingClientRect();
+    const cell = [...area.querySelectorAll(".editor-pane:not([hidden]) td:first-child p")]
+      .find((text) => text.getBoundingClientRect().top >= top && text.checkVisibility({ contentVisibilityAuto: true }));
+    return cell && { text: cell.textContent, down: Math.round(cell.getBoundingClientRect().top - top) };
+  });
+  await area.evaluate((area) => { area.scrollTop = area.scrollHeight / 2; });
+  await expect.poll(topCell).toBeTruthy();
+  const before = await topCell();
+  // The click lands after the new editor shows and before the next frame puts
+  // its place back once more: a frame callback asked for as the editor shows
+  // runs ahead of that one.
+  await page.evaluate(() => {
+    new MutationObserver((_, observer) => {
+      const shown = document.querySelector(".editor-pane-wysiwyg:not([hidden]) .ProseMirror");
+      if (!shown?.textContent?.includes("Their first paragraph.")) return;
+      observer.disconnect();
+      requestAnimationFrame(() => [...document.querySelectorAll("button")].find((button) => button.textContent?.trim() === "Recent")!.click());
+    }).observe(document.querySelector(".editor-host")!, { subtree: true, childList: true, attributes: true, attributeFilter: ["hidden"] });
+  });
+  await getLatest.release();
+  await expect(page.locator(".recent-name").first()).toBeVisible();
+  await page.getByRole("tab", { name: /notes\.md/ }).click();
+  await expect.poll(topCell).toEqual(before);
+  expect(await shownDocument().locator("table.children").evaluateAll((tables) =>
+    tables.filter((table) => !table.checkVisibility({ contentVisibilityAuto: true })).length)).toBeGreaterThan(20);
+});
+
 test("uploads typed changes", async () => {
   await launch(path.join(mine, "notes.md"));
   await expect(uploadButton()).toBeVisible();
