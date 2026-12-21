@@ -23,6 +23,7 @@ import { $prose } from "@milkdown/kit/utils";
 import { Plugin, Selection, type EditorState, type PluginSpec, type Transaction } from "@milkdown/kit/prose/state";
 import { closeHistory } from "@milkdown/kit/prose/history";
 import { dropIndicatorPlugin } from "@milkdown/kit/plugin/cursor";
+import { listener } from "@milkdown/kit/plugin/listener";
 import type { EditorView } from "@milkdown/kit/prose/view";
 import { EditorView as CodeMirrorView } from "@codemirror/view";
 import { createElement } from "react";
@@ -437,8 +438,10 @@ export class WysiwygEditor {
       // on Tab that Markdown saves as `&#x20;`. Lists, tables and code blocks
       // have their own Tab keys. Also drop Crepe's drop indicator plugin, whose
       // line Downpad draws itself (`dropLine`), and whose drops `dropAtEdge`
-      // puts in. Its state and the element that draws its line stay.
-      createPromise = crepe.editor.remove([indentPlugin, dropIndicatorPlugin]).then(() => crepe.create()).then(() => undefined);
+      // puts in. Its state and the element that draws its line stay. And drop
+      // the listener plugin, which Downpad does not use and which writes the
+      // whole document as Markdown while the editor starts.
+      createPromise = crepe.editor.remove([indentPlugin, dropIndicatorPlugin, listener]).then(() => crepe.create()).then(() => undefined);
       this.createPromise = createPromise;
       await createPromise;
     } catch (err) {
