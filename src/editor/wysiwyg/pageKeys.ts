@@ -1,11 +1,12 @@
+import type { EditorSelection } from "@codemirror/state";
 import { EditorView as CodeMirror } from "@codemirror/view";
 import type { ResolvedPos } from "@milkdown/kit/prose/model";
 import { NodeSelection, Plugin, Selection, TextSelection, type EditorState } from "@milkdown/kit/prose/state";
 import { CellSelection, TableMap, cellAround, inSameTable } from "@milkdown/kit/prose/tables";
 import type { EditorView } from "@milkdown/kit/prose/view";
 import { $prose } from "@milkdown/kit/utils";
-import { codeMirrorCaret, codeMirrorPosition, movedSelection } from "../codeMirrorPages";
-import { pageKey, pageTurner, scrollSidewaysTo, type Box, type PageTarget } from "../pageKeys";
+import { codeMirrorCaret, codeMirrorPosition, cursorStarts, movedSelection } from "../codeMirrorPages";
+import { pageKey, pageTurner, scrollSidewaysTo, type Box, type PagedEditor, type PageTarget } from "../pageKeys";
 import { codeMirrorIn } from "./findReveal";
 import { nearestBlock, textPosition } from "./nearestBlock";
 import { selectedOnClick } from "./shiftClicks";
@@ -113,7 +114,15 @@ function extendedTo({ doc, selection }: EditorState, anchor: number, head: numbe
   return past ? TextSelection.between($anchor, past.$head) : selection;
 }
 
-function moveTo(view: EditorView, target: PageTarget, extend: boolean): void {
+const startMove = (view: EditorView): ReturnType<PagedEditor["startMove"]> => {
+  const inside = codeAround(view, view.state.selection.$head);
+  const starts = inside?.code.hasFocus ? cursorStarts(inside.code) : [];
+  return (target, extend, distance) => moveTo(view, target, extend, (code, pos) => movedSelection(code, { pos, assoc: 1 }, extend, starts, distance));
+};
+
+/** Move the caret, or with `extend` the end of the selection. `inCode` gives
+ *  the selection of a code block's cursors once the main one is at `pos`. */
+function moveTo(view: EditorView, target: PageTarget, extend: boolean, inCode: (code: CodeMirror, pos: number) => EditorSelection): void {
   const { state } = view;
   const { doc, selection } = state;
   const found = wholeIfHidden(
@@ -129,7 +138,7 @@ function moveTo(view: EditorView, target: PageTarget, extend: boolean): void {
   // view itself has focus.
   const inside = codeAround(view, selection.$head);
   if (inside?.code.hasFocus && next instanceof TextSelection && next.$from.start() === inside.start && next.$to.start() === inside.start) {
-    inside.code.dispatch({ selection: movedSelection(inside.code, { pos: next.head - inside.start, assoc: 1 }, extend), userEvent: "select" });
+    inside.code.dispatch({ selection: inCode(inside.code, next.head - inside.start), userEvent: "select" });
   } else if (!next.eq(selection)) {
     view.dispatch(state.tr.setSelection(next));
   }
@@ -153,7 +162,7 @@ export const pageKeys = $prose(() => {
           const { paddingTop, paddingBottom } = getComputedStyle(view.dom);
           return { top: top + parseFloat(paddingTop), bottom: bottom - parseFloat(paddingBottom) };
         },
-        moveTo: (target, extend) => moveTo(view, target, extend),
+        startMove: () => startMove(view),
       });
       // A code block keeps its keys from ProseMirror.
       const keyInCode = (event: KeyboardEvent): void => {

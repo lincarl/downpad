@@ -276,44 +276,99 @@ test("Page Up to a document that starts with a formula whose code is hidden sele
 });
 
 for (const view of ["Text", "Document"] as const) {
-  test(`Page Down and Page Up keep every cursor in ${view === "Text" ? "the Text view" : "a code block"}`, async () => {
-    const code = Array.from({ length: 200 }, (_, index) => `line ${index}`);
-    await open(`# Pages\n\n\`\`\`\n${code.join("\n")}\n\`\`\`\n`, view);
-    const pane = view === "Text" ? textPane : documentPane;
-    const scroller = view === "Text" ? textPane : ".editor-area";
-    const line = (index: number) => page.locator(`${pane} .cm-line`, { hasText: new RegExp(`^line ${index}$`) });
-    const cursors = page.locator(`${pane} .cm-cursor`);
-    /** Type `mark` and return the numbers of the lines it went in. */
-    const marked = async (mark: string): Promise<number[]> => {
-      await page.keyboard.type(mark);
-      await page.keyboard.press("ControlOrMeta+s");
-      await expect.poll(() => readFile(path.join(directory, "pages.md"), "utf8")).toContain(mark);
-      const saved = await readFile(path.join(directory, "pages.md"), "utf8");
-      return saved.split("\n").filter((row) => row.includes(mark)).map((row) => Number(row.replace(/[^\d]/g, "")));
-    };
-    await line(3).click();
-    await line(8).click({ modifiers: ["ControlOrMeta"] });
-    await expect(cursors).toHaveCount(2);
-    for (let press = 0; press < 3; press++) await turnPage("PageDown", scroller);
-    const [first, second] = await marked("X");
-    expect(first).toBeGreaterThan(60);
-    expect(second! - first!).toBe(5);
-    await page.keyboard.press("PageUp");
-    const [above, below] = await marked("Y");
-    expect(below! - above!).toBe(5);
-    expect(above).toBeLessThan(first!);
-
-    await page.locator(scroller).evaluate((element) => element.scrollTo(0, 0));
-    await line(5).click({ position: { x: 1, y: 8 } });
-    await page.locator(scroller).evaluate((element) => element.scrollTo(0, 2200));
-    await line(120).click({ modifiers: ["ControlOrMeta"], position: { x: 1, y: 8 } });
-    await page.keyboard.press("Shift+PageDown");
-    await page.keyboard.press("Delete");
+  const place = view === "Text" ? "the Text view" : "a code block";
+  const pane = view === "Text" ? textPane : documentPane;
+  const scroller = view === "Text" ? textPane : ".editor-area";
+  const row = (index: number): string => `row ${String(index).padStart(3, "0")} abcdefghijklmnopqrstuvwxyz`;
+  const openRows = (): Promise<void> =>
+    open(`\`\`\`Pages\n${Array.from({ length: 200 }, (_, index) => row(index)).join("\n")}\n\`\`\`\n`, view);
+  const scrollTo = (top: number): Promise<void> => page.locator(scroller).evaluate((element, to) => element.scrollTo(0, to), top);
+  /** Click before the character at `column` of a row. */
+  const clickRow = async (index: number, column: number, modifiers: "ControlOrMeta"[] = []): Promise<void> => {
+    const line = page.locator(`${pane} .cm-line`, { hasText: row(index) });
+    const x = await line.evaluate((element, at) => {
+      const text = document.createTreeWalker(element, NodeFilter.SHOW_TEXT).nextNode()!;
+      const range = document.createRange();
+      range.setStart(text, at);
+      range.setEnd(text, at + 1);
+      return range.getBoundingClientRect().left - element.getBoundingClientRect().left;
+    }, column);
+    await line.click({ position: { x: x + 1, y: 8 }, modifiers });
+  };
+  const saved = async (): Promise<string> => {
     await page.keyboard.press("ControlOrMeta+s");
-    await expect.poll(async () => (await readFile(path.join(directory, "pages.md"), "utf8")).split("\n").length).toBeLessThan(170);
-    const left = await readFile(path.join(directory, "pages.md"), "utf8");
-    // Each cursor deleted a page from its own line on.
-    for (const kept of [4, 50, 119, 170]) expect(left).toContain(`line ${kept}\n`);
-    for (const deleted of [5, 25, 120, 140]) expect(left).not.toContain(`line ${deleted}\n`);
+    return readFile(path.join(directory, "pages.md"), "utf8");
+  };
+  /** Type a mark and return the row and column of each place it went in. */
+  const marks = async (mark: string): Promise<{ row: number; column: number }[]> => {
+    await page.keyboard.type(mark);
+    await expect.poll(saved).toContain(mark);
+    return (await saved()).split("\n").flatMap((line) => [...line.matchAll(new RegExp(mark, "g"))].map((found, before) => ({ row: Number(/row (\d+)/.exec(line.replaceAll(mark, ""))?.[1]), column: found.index - before })));
+  };
+
+  test(`Page Down and Page Up in ${place} keep the distance and the columns of several cursors`, async () => {
+    await openRows();
+    await clickRow(2, 12);
+    await clickRow(3, 20, ["ControlOrMeta"]);
+    // A page from here takes them past the lines CodeMirror still draws.
+    await scrollTo(400);
+    await clickRow(30, 16, ["ControlOrMeta"]);
+    for (let press = 0; press < 3; press++) await turnPage("PageDown", scroller);
+    await turnPage("PageUp", scroller);
+    const [first, second, third] = await marks("X");
+    expect(first!.row).toBeGreaterThan(60);
+    expect(second).toEqual({ row: first!.row + 1, column: 20 });
+    expect(third).toEqual({ row: first!.row + 28, column: 16 });
+    expect(first!.column).toBe(12);
+  });
+
+  test(`Page Down in ${place} keeps cursors on one line apart that are far out of view`, async () => {
+    await openRows();
+    await clickRow(5, 10);
+    await clickRow(5, 24, ["ControlOrMeta"]);
+    await scrollTo(2200);
+    await clickRow(120, 15, ["ControlOrMeta"]);
+    await page.keyboard.press("PageDown");
+    const [first, second, third] = await marks("X");
+    expect(first!.row).toBeGreaterThan(20);
+    expect(first!.column).toBe(10);
+    expect(second).toEqual({ row: first!.row, column: 24 });
+    expect(third).toEqual({ row: first!.row + 115, column: 15 });
+  });
+
+  test(`Shift with Page Up in ${place} extends every selection, also while the main cursor is at the start`, async () => {
+    await openRows();
+    await scrollTo(1800);
+    await clickRow(100, 10);
+    await scrollTo(0);
+    await clickRow(0, 5, ["ControlOrMeta"]);
+    await page.keyboard.press("Shift+PageUp");
+    await page.keyboard.press("Shift+PageUp");
+    await page.keyboard.press("Delete");
+    await expect.poll(saved).not.toContain(row(99));
+    const left = await saved();
+    // The deleted text began in the column it ended in.
+    expect(left).toMatch(/\nrow 0\d\d abcdefghijklmnopqrstuvwxyz\nrow 101 /);
+    expect(left).toContain(row(20));
+    expect(left).not.toContain(row(60));
   });
 }
+
+test("Shift with Page Down in the Text view extends every selection, also while the main cursor is at the end", async () => {
+  await open(`Pages\n\n${Array.from({ length: 200 }, (_, index) => `row ${index}`).join("\n")}\n`, "Text");
+  const line = page.locator(`${textPane} .cm-line`);
+  await line.filter({ hasText: /^row 5$/ }).click({ position: { x: 1, y: 8 } });
+  await page.locator(textPane).evaluate((element) => element.scrollTo(0, element.scrollHeight));
+  await line.last().click({ modifiers: ["ControlOrMeta"], position: { x: 300, y: 8 } });
+  await page.keyboard.press("Shift+PageDown");
+  await page.keyboard.press("Delete");
+  const saved = async (): Promise<string> => {
+    await page.keyboard.press("ControlOrMeta+s");
+    return readFile(path.join(directory, "pages.md"), "utf8");
+  };
+  await expect.poll(saved).not.toContain("row 5\n");
+  const left = await saved();
+  expect(left).toContain("row 4\n");
+  expect(left).not.toContain("row 25\n");
+  expect(left).toContain("row 50\n");
+});
