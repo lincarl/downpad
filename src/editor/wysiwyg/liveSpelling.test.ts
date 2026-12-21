@@ -65,6 +65,18 @@ describe("Document spelling marks across edits", () => {
     expect(edited(doc, ["speling", "recieve", "adress"], (tr) => tr.insert(31, schema.text("x")).insert(4, schema.text("l")))).toEqual(["recieve", "adress"]);
   });
 
+  it("leaves the marks of the next block alone when a block's last word changes", () => {
+    const doc = document("speling one", "recieve");
+    const marks = paintSpellingMarks(DecorationSet.empty, doc, flagged(doc, "speling", "recieve"));
+    const transform = new Transform(doc).insert(12, schema.text("x"));
+    const next = doc.child(1);
+    const kept = keepSpellingMarks(marks, transform);
+    expect(markedText(kept, transform.doc)).toEqual(["speling", "recieve"]);
+    // The same object, since rebuilding the marks of a large list or table on
+    // each key is slow.
+    expect(kept.forChild(14, next)).toBe(marks.forChild(13, next));
+  });
+
   it("drops the mark of a word that the edit changed, and only that one", () => {
     const doc = document("speling good recieve", "adress");
     const all = ["speling", "recieve", "adress"];
@@ -72,6 +84,8 @@ describe("Document spelling marks across edits", () => {
     expect(edited(doc, all, (tr) => tr.insert(8, schema.text("s")))).toEqual(["recieve", "adress"]);
     expect(edited(doc, all, (tr) => tr.delete(13, 14))).toEqual(["speling", "adress"]);
     expect(edited(doc, all, (tr) => tr.join(22))).toEqual(["speling"]);
+    // The mark starts inside the unspaced text and ends with it.
+    expect(edited(document("(speling adress"), ["speling", "adress"], (tr) => tr.insert(1, schema.text("x")))).toEqual(["adress"]);
   });
 
   it("drops a mark when text beside it makes it part of another word or a URL", () => {

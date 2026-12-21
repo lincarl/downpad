@@ -32,15 +32,20 @@ export function documentSpellingWords(doc: Node): SpellingWord[] {
   return words;
 }
 
-/** The position just past the unspaced text that reaches from `position` in
- *  `direction`. U+FEFF does not end a word, though `\s` matches it. */
-function pastRun(doc: Node, position: number, direction: -1 | 1): number {
+/** Where a change at `position` starts (`direction` -1) or ends (1) once it
+ *  covers all unspaced text around it. U+FEFF does not end a word, though `\s`
+ *  matches it. */
+function runEdge(doc: Node, position: number, direction: -1 | 1): number {
   const $position = doc.resolve(position);
   if (!$position.parent.isTextblock) return position;
   const text = proseText($position.parent);
   let offset = $position.parentOffset;
   while (/[\S\uFEFF]/.test(text.charAt(direction < 0 ? offset - 1 : offset))) offset += direction;
-  return $position.start() + offset + direction;
+  const edge = $position.start() + offset;
+  // A mapping keeps a mark that spans exactly the changed range, so start one
+  // position early. Ending one late would touch the next block, and
+  // ProseMirror then rebuilds every mark in it, such as a whole table's.
+  return direction < 0 ? edge - 1 : edge;
 }
 
 /** The change from `before` to `after`, widened to all unspaced text around it.
@@ -52,8 +57,8 @@ function changedRun(before: Node, after: Node): StepMap | null {
   if (start === null || !end) return null;
   // Both searches can match text that repeats around the change. Any place
   // within the repeat describes the same change.
-  const from = pastRun(before, Math.min(start, end.a, end.b), -1);
-  const to = pastRun(before, end.a, 1);
+  const from = runEdge(before, Math.min(start, end.a, end.b), -1);
+  const to = runEdge(before, end.a, 1);
   return new StepMap([from, to - from, to - from + end.b - end.a]);
 }
 
