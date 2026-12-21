@@ -1,6 +1,6 @@
 import type { Node } from "@milkdown/kit/prose/model";
 import { Plugin, PluginKey } from "@milkdown/kit/prose/state";
-import { Mapping, StepMap } from "@milkdown/kit/prose/transform";
+import { Mapping, StepMap, type Transform } from "@milkdown/kit/prose/transform";
 import { closeHistory } from "@milkdown/kit/prose/history";
 import { Decoration, DecorationSet } from "@milkdown/kit/prose/view";
 import { $prose } from "@milkdown/kit/utils";
@@ -32,32 +32,40 @@ export function documentSpellingWords(doc: Node): SpellingWord[] {
   return words;
 }
 
-/** The end of the unspaced text that reaches from `position` in `direction`. */
-function runEnd(doc: Node, position: number, direction: -1 | 1): number {
+/** The position just past the unspaced text that reaches from `position` in
+ *  `direction`. U+FEFF does not end a word, though `\s` matches it. */
+function pastRun(doc: Node, position: number, direction: -1 | 1): number {
   const $position = doc.resolve(position);
   if (!$position.parent.isTextblock) return position;
   const text = proseText($position.parent);
   let offset = $position.parentOffset;
-  while (/\S/.test(text.charAt(direction < 0 ? offset - 1 : offset))) offset += direction;
-  return $position.start() + offset;
+  while (/[\S\uFEFF]/.test(text.charAt(direction < 0 ? offset - 1 : offset))) offset += direction;
+  return $position.start() + offset + direction;
 }
 
-/** Carry marks from `before` to `after`, without those in text that changed.
- *  All unspaced text around a change loses its marks, since "don" turns into
- *  "don't" and a word into part of a URL without a change to the marked text.
+/** The change from `before` to `after`, widened to all unspaced text around it.
  *  Comparing the documents also finds changes of formatting and block type,
- *  which a transaction's mapping leaves out. */
-export function keepSpellingMarks(marks: DecorationSet, before: Node, after: Node): DecorationSet {
+ *  which a step's own map leaves out. */
+function changedRun(before: Node, after: Node): StepMap | null {
   const start = before.content.findDiffStart(after.content);
   const end = before.content.findDiffEnd(after.content);
-  if (start === null || !end) return marks;
+  if (start === null || !end) return null;
   // Both searches can match text that repeats around the change. Any place
   // within the repeat describes the same change.
-  const from = Math.min(start, end.a, end.b);
-  const change = new StepMap([from, end.a - from, end.b - from]);
-  return marks
-    .remove(marks.find(runEnd(before, from, -1), runEnd(before, end.a, 1)))
-    .map(new Mapping([change]), after);
+  const from = pastRun(before, Math.min(start, end.a, end.b), -1);
+  const to = pastRun(before, end.a, 1);
+  return new StepMap([from, to - from, to - from + end.b - end.a]);
+}
+
+/** Carry marks through `transform`, without those in text that changed. All
+ *  unspaced text around a change loses its marks, since "don" turns into
+ *  "don't" and a word into part of a URL without a change to the marked text.
+ *  Each step counts on its own, so marks between two changes stay. */
+export function keepSpellingMarks(marks: DecorationSet, transform: Transform): DecorationSet {
+  if (marks === DecorationSet.empty) return marks;
+  const { docs, doc } = transform;
+  const changes = docs.flatMap((before, step) => changedRun(before, docs[step + 1] ?? doc) ?? []);
+  return marks.map(new Mapping(changes), doc);
 }
 
 /** Turn the current marks into marks for exactly `words`, keeping those that
@@ -90,7 +98,7 @@ export function documentSpelling(frontmatter?: () => { root: HTMLElement | null;
         apply(transaction, previous) {
           const words: SpellingWord[] | undefined = transaction.getMeta(key);
           if (words) return paintSpellingMarks(previous, transaction.doc, words);
-          return keepSpellingMarks(previous, transaction.before, transaction.doc);
+          return keepSpellingMarks(previous, transaction);
         },
       },
       props: {

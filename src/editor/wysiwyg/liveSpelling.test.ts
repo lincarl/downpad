@@ -49,7 +49,7 @@ describe("Document spelling marks across edits", () => {
     const marks = paintSpellingMarks(DecorationSet.empty, doc, flagged(doc, ...misspelled));
     const transform = new Transform(doc);
     edit(transform);
-    return markedText(keepSpellingMarks(marks, doc, transform.doc), transform.doc);
+    return markedText(keepSpellingMarks(marks, transform), transform.doc);
   }
 
   it("keeps marks on their words when text before, between or after them changes", () => {
@@ -58,6 +58,11 @@ describe("Document spelling marks across edits", () => {
     expect(edited(doc, all, (tr) => tr.insert(13, schema.text(" new")))).toEqual(all);
     expect(edited(doc, all, (tr) => tr.insert(0, paragraph("New first line")))).toEqual(all);
     expect(edited(doc, all, (tr) => tr.split(9))).toEqual(all);
+  });
+
+  it("keeps the marks between two changes of one edit", () => {
+    const doc = document("speling one", "recieve", "adress two");
+    expect(edited(doc, ["speling", "recieve", "adress"], (tr) => tr.insert(31, schema.text("x")).insert(4, schema.text("l")))).toEqual(["recieve", "adress"]);
   });
 
   it("drops the mark of a word that the edit changed, and only that one", () => {
@@ -72,6 +77,8 @@ describe("Document spelling marks across edits", () => {
   it("drops a mark when text beside it makes it part of another word or a URL", () => {
     expect(edited(document("don' go adress"), ["don", "adress"], (tr) => tr.insert(5, schema.text("t")))).toEqual(["adress"]);
     expect(edited(document("http:/speling.com adress"), ["speling", "adress"], (tr) => tr.insert(7, schema.text("/")))).toEqual(["adress"]);
+    // A zero-width no-break space does not end a word.
+    expect(edited(document("don'\uFEFF go adress"), ["don", "adress"], (tr) => tr.insert(6, schema.text("t")))).toEqual(["adress"]);
   });
 
   it("drops marks from text that turns into code without a change to the text", () => {
