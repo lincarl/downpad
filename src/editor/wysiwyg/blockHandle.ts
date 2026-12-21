@@ -168,6 +168,10 @@ export const blockHandle = $prose(
   (ctx) =>
     new Plugin({
       view(view) {
+        // Crepe's drag styles match every element in the view, so a change of
+        // this attribute restyles the whole document. Crepe sets it on each
+        // key, so without a value here the first key would change it.
+        view.dom.dataset.dragging = "false";
         const holder = view.dom.parentElement;
         if (!holder) return {};
         const stops = [menuOnEmptyRow(ctx, view, holder), focusAfterHandlePress(view, holder), hideHandleOnResize(view, holder)];

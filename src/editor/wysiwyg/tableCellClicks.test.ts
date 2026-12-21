@@ -161,7 +161,7 @@ describe("Downpad's table view", () => {
     expect(paragraph.isConnected).toBe(true);
     expect(view.state.selection).toBeInstanceOf(CellSelection);
     expect(document.querySelectorAll(".selectedCell")).toHaveLength(4);
-    expect(paragraph.querySelector(".md-spelling-error")).toBeNull();
+    expect(paragraph.querySelector(".md-spelling-error")?.textContent).toBe("short");
     expect(editor!.getMarkdown()).toBe(markdown.replace("Intro.", "Intro. More."));
   });
 

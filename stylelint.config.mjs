@@ -21,7 +21,7 @@ export default {
     "import-notation": null,
     // ProseMirror and CodeMirror own these public class names.
     "selector-class-pattern": [
-      "^([a-z][a-z0-9]*)(-[a-z0-9]+)*$|^(ProseMirror|cm-activeLine|cm-activeLineGutter)$",
+      "^([a-z][a-z0-9]*)(-[a-z0-9]+)*$|^(ProseMirror|ProseMirror-focused|cm-activeLine|cm-activeLineGutter)$",
     ],
     // WebKit masks still need the prefixed declaration in Safari.
     "property-no-vendor-prefix": [true, { ignoreProperties: ["-webkit-mask"] }],
