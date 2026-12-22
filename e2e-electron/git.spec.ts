@@ -135,6 +135,29 @@ test("gets someone else's change to a document without asking", async () => {
   await expect(page.locator(".banner")).toBeHidden();
 });
 
+test("Get latest keeps the scroll position of a document behind another tab", async () => {
+  const long = NOTES + "\nAnother paragraph.\n".repeat(100);
+  await pushTheirs(long);
+  git(mine, "pull", "--quiet", "--ff-only");
+  await pushTheirs(long.replace("First paragraph.", "Their first paragraph."));
+  const other = path.join(directory, "other.md");
+  await writeFile(other, "# Other\n");
+  await launch();
+  const getLatest = await hold("git_get_latest");
+  await open(path.join(mine, "notes.md"));
+  await getLatest.held();
+  const area = page.locator(".editor-area");
+  await area.evaluate((el) => { el.scrollTop = 600; });
+  expect(await area.evaluate((el) => el.scrollTop)).toBe(600);
+  await open(other);
+  await expect(shownDocument().locator("h1")).toHaveText("Other");
+  await getLatest.release();
+  await expect(page.locator(".milkdown")).toHaveCount(1);
+  await page.getByRole("tab", { name: /notes\.md/ }).click();
+  await expect(shownDocument()).toContainText("Their first paragraph.");
+  expect(await area.evaluate((el) => el.scrollTop)).toBe(600);
+});
+
 test("gets someone else's change while the Recent view shows, and stays on that view", async () => {
   // A document long enough to scroll, which both clones have.
   const long = `${NOTES}\n${Array.from({ length: 150 }, (_, index) => `Paragraph ${index + 1}.\n`).join("\n")}`;

@@ -158,13 +158,17 @@ export class PlacesBehindRecent {
     if (shown !== null) this.places.set(shown, capturePlace(editorArea));
   }
 
-  /** The document of `tab` shows: put the place back that was taken for it,
-   *  once. `inFront` tells the tab in front in the next frame. */
+  /** Restore only in the same view. In another view the editor host has
+   *  already found the passage, and the old scroll positions would move it. */
   giveBack(editorArea: HTMLElement, tab: string | null, inFront: () => string | null): void {
     const place = tab === null ? undefined : this.places.get(tab);
     if (tab === null || !place) return;
     this.places.delete(tab);
-    restorePlace(editorArea, place, () => inFront() === tab);
+    restorePlace(editorArea, place, () => {
+      if (inFront() !== tab) return false;
+      const visible = panes(editorArea);
+      return visible.length === place.tops.size && visible.every((el) => place.tops.has(part(editorArea, el)));
+    });
   }
 }
 

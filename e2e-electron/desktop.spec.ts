@@ -2748,6 +2748,261 @@ test("switching between Document, Split and Text keeps the same passage at the t
   await expect(count).toHaveText("0 of 2");
 });
 
+test("a document keeps the same passage at the top when the view changes in another tab", async () => {
+  const file = path.join(directory, "walk.md");
+  const other = path.join(directory, "map.md");
+  const sections = Array.from({ length: 20 }, (_, i) => `## Stop ${i + 1}\n\n${"Follow the path along the river. ".repeat(6).trim()}`);
+  await writeFile(file, sections.join("\n\n") + "\n");
+  await writeFile(other, "# Map\n");
+  await launch(other);
+  await chooseOpen(file);
+  const doc = page.locator(".editor-pane-wysiwyg:not([hidden])");
+  const raw = page.locator(".editor-pane-raw:not([hidden])");
+  type View = "Document" | "Split" | "Text";
+  const stop = (view: View, n: number) => view === "Text"
+    ? raw.locator(".cm-line", { hasText: new RegExp(`^## Stop ${n}$`) })
+    : doc.locator("h2", { hasText: new RegExp(`^Stop ${n}$`) });
+  const offset = (line: Locator) => line.evaluate((el) =>
+    Math.round(el.getBoundingClientRect().top - el.closest(".editor-area")!.getBoundingClientRect().top));
+  const changeInMap = async (from: View, to: View) => {
+    await page.getByRole("tab", { name: /map\.md/ }).click();
+    await expect(from === "Text" ? raw : doc).toContainText("Map");
+    if (from === "Document" && to === "Text") {
+      await page.getByRole("radio", { name: "Split", exact: true }).click();
+      await expect(doc).toHaveClass(/md-row-aligned/);
+    }
+    await page.getByRole("radio", { name: to, exact: true }).click();
+    await expect(doc).toHaveCount(to === "Text" ? 0 : 1);
+    await expect(raw).toHaveCount(to === "Document" ? 0 : 1);
+    await page.getByRole("tab", { name: /walk\.md/ }).click();
+  };
+  let from: View = "Document";
+  for (const [to, n] of [["Text", 11], ["Document", 8], ["Split", 3], ["Text", 5], ["Split", 6], ["Document", 7]] as const) {
+    const line = stop(from, n);
+    await line.dispatchEvent("wheel");
+    await line.evaluate((el) => el.scrollIntoView({ block: "start" }));
+    await expect.poll(async () => Math.abs(await offset(line))).toBeLessThanOrEqual(2);
+    await twoFrames();
+    await changeInMap(from, to);
+    await expect(stop(to, n)).toBeAttached();
+    if (to === "Split") await expect(doc).toHaveClass(/md-row-aligned/);
+    await twoFrames();
+    for (const view of to === "Split" ? ["Document", "Text"] as const : [to]) {
+      expect.soft(Math.abs(await offset(stop(view, n))), `${from} to ${to}, ${view} pane`).toBeLessThanOrEqual(22);
+    }
+    from = to;
+  }
+
+  await page.getByRole("radio", { name: "Split", exact: true }).click();
+  await expect(doc).toHaveClass(/md-row-aligned/);
+  await page.keyboard.press("Control+h");
+  await page.getByRole("textbox", { name: "Find in document" }).fill("Stop 17");
+  await expect(page.locator(".find-count")).toHaveText("1 of 1");
+  await twoFrames();
+  await expect(stop("Document", 17)).toBeInViewport();
+  await changeInMap("Split", "Text");
+  await expect(stop("Text", 17)).toBeInViewport();
+});
+
+for (const kind of ["table row", "list item"]) test(`a document whose Text view was never open keeps its ${kind} when another tab changes to Text`, async () => {
+  const file = path.join(directory, "survey.md");
+  const other = path.join(directory, "map.md");
+  const note = "Measured by hand near the old mill. ";
+  const rows = Array.from({ length: 90 }, (_, i) => {
+    const text = note.repeat(i < 40 ? 12 : 1).trim();
+    return kind === "table row" ? `| Row ${i + 1}. | ${text} |` : `- Row ${i + 1}. ${text}`;
+  });
+  await writeFile(file, `# Survey\n\n${kind === "table row" ? "| Place | Note |\n| --- | --- |\n" : ""}${rows.join("\n")}\n`);
+  await writeFile(other, "# Map\n");
+  await launch(file);
+  await page.locator(".editor-pane-wysiwyg :is(td, li)", { hasText: "Row 30." }).evaluate((el) => el.scrollIntoView({ block: "start" }));
+  await twoFrames();
+  await chooseOpen(other);
+  await expect(page.locator(".editor-pane:not([hidden]) h1")).toHaveText("Map");
+  await page.getByRole("radio", { name: "Text", exact: true }).click();
+  await expect(page.locator(".editor-pane-raw:not([hidden])")).toContainText("# Map");
+  await page.getByRole("tab", { name: /survey\.md/ }).click();
+  const line = page.locator(".editor-pane-raw:not([hidden]) .cm-line", { hasText: "Row 30." });
+  await expect(line).toBeAttached();
+  await twoFrames();
+  const offset = await line.evaluate((el) => el.getBoundingClientRect().top - el.closest(".editor-area")!.getBoundingClientRect().top);
+  expect(Math.abs(offset)).toBeLessThanOrEqual(22);
+});
+
+for (const [kept, retained] of [["in memory", 5], ["dropped from memory", 1]] as const) test(`a new Document tab starts at the top and a shorter tab leaves the first document in place, with its editor ${kept}`, async () => {
+  await writeFile(path.join(directory, "profile", "settings.toml"), `hasSeenWelcome = true\nhasCheckedDefaultHandler = true\nmaxRetainedTabEditors = ${retained}\n`);
+  const first = path.join(directory, "first.md");
+  const second = path.join(directory, "second.md");
+  await writeFile(first, "# First\n\n" + "Along the river.\n\n".repeat(100));
+  await writeFile(second, "# Second\n\n" + "Across the bridge.\n\n".repeat(100));
+  await launch(first);
+  const area = page.locator(".editor-area");
+  const title = page.locator(".editor-pane-wysiwyg:not([hidden]) h1");
+  await area.evaluate((el) => { el.scrollTop = 1200; });
+  await chooseOpen(second);
+  await expect(title).toHaveText("Second");
+  expect.soft(await area.evaluate((el) => el.scrollTop)).toBe(0);
+  await page.keyboard.press("ControlOrMeta+n");
+  await expect(page.locator(".tab.active")).toContainText("Untitled");
+  await expect(title).toHaveCount(0);
+  await page.getByRole("tab", { name: /first\.md/ }).click();
+  await expect(title).toHaveText("First");
+  await twoFrames();
+  expect(await area.evaluate((el) => el.scrollTop)).toBe(1200);
+});
+
+test("a document keeps its passage when its editors were dropped and the view changed or stayed in Text", async () => {
+  await writeFile(path.join(directory, "profile", "settings.toml"), "hasSeenWelcome = true\nhasCheckedDefaultHandler = true\nmaxRetainedTabEditors = 1\n");
+  const file = path.join(directory, "route.md");
+  const other = path.join(directory, "map.md");
+  await writeFile(file, Array.from({ length: 80 }, (_, i) => `Day ${i + 1}.\n\n`).join(""));
+  await writeFile(other, "# Map\n");
+  await launch(other);
+  await chooseOpen(file);
+  const line = (n: number) => page.locator(".editor-pane:not([hidden]) :is(.cm-line, .ProseMirror > p)", { hasText: `Day ${n}.` });
+  const offset = (n: number) => line(n).evaluate((el) =>
+    Math.abs(el.getBoundingClientRect().top - el.closest(".editor-area")!.getBoundingClientRect().top));
+  // An edit leaves the document without known positions in the Markdown.
+  await line(3).click();
+  await page.keyboard.type("Walk. ");
+  for (const [view, day] of [["Text", 12], ["Text", 15], ["Document", 10]] as const) {
+    await line(day).dispatchEvent("wheel");
+    await line(day).evaluate((el) => el.scrollIntoView({ block: "start" }));
+    await twoFrames();
+    expect(await offset(day)).toBeLessThanOrEqual(1);
+    await page.getByRole("tab", { name: /map\.md/ }).click();
+    await expect(page.locator(".editor-pane:not([hidden])")).toContainText("Map");
+    await page.getByRole("radio", { name: view, exact: true }).click();
+    await expect(page.locator(view === "Text" ? ".editor-pane-raw:visible" : ".editor-pane-wysiwyg:visible")).toContainText("Map");
+    await page.getByRole("tab", { name: /route\.md/ }).click();
+    await expect(line(day)).toBeAttached();
+    await twoFrames();
+    expect.soft(await offset(day), `Day ${day} in ${view}`).toBeLessThanOrEqual(22);
+  }
+});
+
+test("a file open only in Text keeps its place in a long last code block when another tab changes to Document", async () => {
+  const file = path.join(directory, "steps.md");
+  const other = path.join(directory, "map.md");
+  await writeFile(file, `# Steps\n\n\`\`\`js\n${Array.from({ length: 150 }, (_, i) => `step(${i + 1});`).join("\n")}\n\`\`\`\n`);
+  await writeFile(other, "# Map\n");
+  await launch(other);
+  await page.getByRole("radio", { name: "Text", exact: true }).click();
+  await chooseOpen(file);
+  const step = (pane: string) => page.locator(`.editor-pane-${pane}:not([hidden]) .cm-line`, { hasText: "step(60);" });
+  await expect(page.locator(".editor-pane-raw:not([hidden])")).toContainText("# Steps");
+  // The line is drawn once the page is near it.
+  await page.locator(".editor-pane-raw:not([hidden])").evaluate((el) => { el.scrollTop = 1000; });
+  await step("raw").evaluate((el) => el.scrollIntoView({ block: "start" }));
+  await twoFrames();
+  await page.getByRole("tab", { name: /map\.md/ }).click();
+  await expect(page.locator(".editor-pane-raw:not([hidden])")).toContainText("# Map");
+  await page.getByRole("radio", { name: "Document", exact: true }).click();
+  await expect(page.locator(".editor-pane-wysiwyg:not([hidden]) h1")).toHaveText("Map");
+  await page.getByRole("tab", { name: /steps\.md/ }).click();
+  await expect(step("wysiwyg")).toBeAttached();
+  await twoFrames();
+  // The block's own controls take some of its height, so a few lines can differ.
+  const offset = await step("wysiwyg").evaluate((el) => el.getBoundingClientRect().top - el.closest(".editor-area")!.getBoundingClientRect().top);
+  expect(Math.abs(offset)).toBeLessThanOrEqual(60);
+});
+
+test("a scrolled file with thousands of nested quotes can be left for another tab", async () => {
+  const deep = path.join(directory, "deep.md");
+  const other = path.join(directory, "map.md");
+  await writeFile(deep, "A line.\n\n".repeat(200) + ">".repeat(10_000) + " deep\n");
+  await writeFile(other, "# Map\n");
+  await launch(other);
+  await page.getByRole("radio", { name: "Text", exact: true }).click();
+  await chooseOpen(deep);
+  const raw = page.locator(".editor-pane-raw:not([hidden])");
+  await expect(raw).toContainText("A line.");
+  await raw.evaluate((el) => { el.scrollTop = 1500; });
+  await twoFrames();
+  await page.getByRole("tab", { name: /map\.md/ }).click();
+  await expect(raw).toContainText("# Map");
+  await page.getByRole("tab", { name: /deep\.md/ }).click();
+  await expect(raw).toContainText("A line.");
+  await twoFrames();
+  expect(await raw.evaluate((el) => el.scrollTop)).toBe(1500);
+});
+
+test("returning to Text through another tab keeps the line a shorter Document view could not reach", async () => {
+  const file = path.join(directory, "sources.md");
+  const other = path.join(directory, "notes.md");
+  const links = Array.from({ length: 80 }, (_, i) => `[note${i}]: https://example.com/${i}`);
+  await writeFile(file, "# Sources\n\n" + links.join("\n") + "\n");
+  await writeFile(other, "# Notes\n");
+  await launch(other);
+  await chooseOpen(file);
+  const text = page.getByRole("radio", { name: "Text", exact: true });
+  await text.click();
+  const raw = page.locator(".editor-pane-raw:not([hidden])");
+  const line = raw.locator(".cm-line", { hasText: "[note20]" });
+  await line.dispatchEvent("wheel");
+  await line.evaluate((el) => el.scrollIntoView({ block: "start" }));
+  await twoFrames();
+  const top = () => raw.evaluate((el) => el.scrollTop);
+  const before = await top();
+  expect(before).toBeGreaterThan(300);
+  await page.getByRole("radio", { name: "Document", exact: true }).click();
+  await expect(page.locator(".editor-pane-wysiwyg:not([hidden]) h1")).toHaveText("Sources");
+  expect(await page.locator(".editor-area").evaluate((el) => el.scrollTop)).toBe(0);
+  await page.getByRole("tab", { name: /notes\.md/ }).click();
+  await text.click();
+  await expect(raw).toContainText("# Notes");
+  await page.getByRole("tab", { name: /sources\.md/ }).click();
+  await expect(line).toBeAttached();
+  await twoFrames();
+  expect(Math.abs(await top() - before)).toBeLessThanOrEqual(1);
+});
+
+test("a document keeps its passage when another tab enlarges the text", async () => {
+  const file = path.join(directory, "trail.md");
+  const other = path.join(directory, "map.md");
+  const sections = Array.from({ length: 15 }, (_, i) => `## Stop ${i + 1}\n\n${"Follow the path along the river. ".repeat(10).trim()}`);
+  await writeFile(file, sections.join("\n\n") + "\n");
+  await writeFile(other, "# Map\n");
+  await launch(file);
+  const stop = page.locator(".editor-pane:not([hidden]) h2", { hasText: "Stop 8" });
+  await stop.evaluate((el) => el.scrollIntoView({ block: "start" }));
+  await chooseOpen(other);
+  await expect(page.locator(".editor-pane:not([hidden]) h1")).toHaveText("Map");
+  await page.getByRole("button", { name: "Increase text size" }).click();
+  await expect(page.getByRole("button", { name: /^Document text size,/ })).toHaveText("110%");
+  await page.getByRole("tab", { name: /trail\.md/ }).click();
+  await expect(stop).toBeAttached();
+  await twoFrames();
+  const offset = await stop.evaluate((el) => el.getBoundingClientRect().top - el.closest(".editor-area")!.getBoundingClientRect().top);
+  expect(Math.abs(offset)).toBeLessThanOrEqual(22);
+});
+
+test("returning after Recent and a view change in another tab keeps the Text passage in Document", async () => {
+  const file = path.join(directory, "route.md");
+  const other = path.join(directory, "notes.md");
+  await writeFile(file, Array.from({ length: 80 }, (_, i) => `Day ${i + 1}.\n\n`).join(""));
+  await writeFile(other, "# Notes\n");
+  await launch(other);
+  await page.getByRole("radio", { name: "Text", exact: true }).click();
+  await chooseOpen(file);
+  const line = page.locator(".editor-pane-raw:not([hidden]) .cm-line", { hasText: "Day 15." });
+  await line.evaluate((el) => el.scrollIntoView({ block: "start" }));
+  await twoFrames();
+  await page.getByRole("button", { name: "Recent", exact: true }).click();
+  await page.getByRole("tab", { name: /notes\.md/ }).click();
+  await expect(page.locator(".editor-pane-raw:not([hidden])")).toContainText("# Notes");
+  await page.getByRole("radio", { name: "Document", exact: true }).click();
+  await expect(page.locator(".editor-pane-wysiwyg:not([hidden]) h1")).toHaveText("Notes");
+  const paragraph = page.locator(".editor-pane-wysiwyg:not([hidden]) p", { hasText: "Day 15." });
+  const offset = () => paragraph.evaluate((el) =>
+    Math.abs(el.getBoundingClientRect().top - el.closest(".editor-area")!.getBoundingClientRect().top));
+  await lateFrame(async () => {
+    await page.getByRole("tab", { name: /route\.md/ }).click();
+    expect(await offset()).toBeLessThanOrEqual(22);
+  });
+  expect(await offset()).toBeLessThanOrEqual(22);
+});
+
 test("switching from Text keeps a title, link definition or folded heading at the top", async () => {
   const file = path.join(directory, "route.md");
   const links = Array.from({ length: 40 }, (_, i) => `[stop${i}]: https://example.com/${i}`).join("\n");

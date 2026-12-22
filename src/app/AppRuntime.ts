@@ -712,10 +712,11 @@ export class AppRuntime {
     if (reload && this.store.get().banner) this.store.set({ banner: null });
     if (reload) await this.editorHost.reloadActiveDoc();
     else await this.editorHost.showActiveDoc();
-    // A document that was behind the Recent view shows again, where it was
-    // scrolled when that view came.
-    const inFront = (): string | null => this.store.get().activeTabId;
-    if (this.store.get().view !== "recent") this.placesBehindRecent.giveBack(this.editorArea, inFront(), inFront);
+    // A saved pixel position can move the passage the host just restored at a new size.
+    if (this.store.get().view !== "recent") {
+      this.placesBehindRecent.giveBack(this.editorArea, this.store.get().activeTabId,
+        () => this.editorHost.holdsPlace ? null : this.store.get().activeTabId);
+    }
     this.afterActiveDocChanged();
   }
 
