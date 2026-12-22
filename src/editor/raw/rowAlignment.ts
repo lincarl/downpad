@@ -232,9 +232,11 @@ export function rawAlignedPane(
       return { at: line.from, height: rowHeight(editor, line) };
     },
     reveal: (at) => {
-      // Unlike lineBlockAt, this finishes the pending measurement at the new
-      // width. Scrolling first can leave the line at the top undrawn.
-      view()?.coordsAtPos(at);
+      // coordsAtPos finishes the pending measurement at the new width. A
+      // newly built pane also needs to draw the lines the scroll brings in.
+      const editor = view();
+      editor?.coordsAtPos(at);
+      editor?.requestMeasure();
     },
     outline: (whole) => {
       const editor = view();

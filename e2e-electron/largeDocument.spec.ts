@@ -149,7 +149,6 @@ test("a document shows the same rows after another tab was in front", async () =
   await scrollDown(12_000);
   const before = await topRow();
   expect(before).toBeTruthy();
-  // The other document is as tall, so the page stays scrolled as far in it.
   const other = path.join(directory, "other.md");
   await writeFile(other, `# Other\n\n${"A paragraph of the other document.\n\n".repeat(1500)}`);
   await app!.evaluate(({ dialog }, file) => {

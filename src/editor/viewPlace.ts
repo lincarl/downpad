@@ -44,6 +44,11 @@ export function heightAt(place: Passage, height: Height): number {
 
 type Side = "doc" | "source";
 
+export interface SourceLine {
+  at: number;
+  fraction: number;
+}
+
 interface Pane {
   el: HTMLElement;
   blocks: AlignedPane;
@@ -51,7 +56,7 @@ interface Pane {
 
 interface Place {
   passage: Passage | null;
-  line?: { at: number; fraction: number };
+  line?: SourceLine;
   splitSide: Side;
   above: number;
 }
@@ -107,10 +112,13 @@ export class ViewPlace {
       el.scrollTop === top || (measuring && (el.scrollHeight !== height || el.clientWidth !== width)));
   }
 
-  change(area: HTMLElement, doc: Pane, source: Pane, from: EditorLayout, to: EditorLayout): () => void {
+  change(area: HTMLElement, doc: Pane, source: Pane, from: EditorLayout, to: EditorLayout, splitLine?: SourceLine): () => void {
     const panes = { doc, source };
-    // Find scrolls only the split's document pane, which is then the one read.
-    const side = from === "markdown" || (from === "split" && to === "markdown" && !this.sync.isAhead(doc.el)) ? "source" : "doc";
+    // Find scrolls only the split's document pane. After a tab switch the
+    // split is disconnected and has a saved source line unless Find moved it.
+    const readSource = from === "split" && to === "markdown" &&
+      (splitLine || (this.split.isConnectedTo(doc.el, source.el) && !this.sync.isAhead(doc.el)));
+    const side = from === "markdown" || readSource ? "source" : "doc";
     const before = from === "document" ? area : panes[side].el;
     // Keep the original passage across a round trip. A shorter view can only
     // scroll to its end, and even an unclamped scroll rounds to whole pixels.
@@ -119,7 +127,7 @@ export class ViewPlace {
     if (!place) {
       const { natural, above } = this.split.withoutSpace(side, before.scrollTop);
       const passage = before.scrollTop === 0 ? null : passageAt(natural, heights(panes[side], side, before), source.blocks, doc.blocks);
-      const line = side === "source" && passage ? source.blocks.lineAtTop?.() : undefined;
+      const line = side === "source" && passage ? splitLine ?? source.blocks.lineAtTop?.() : undefined;
       place = { passage, above, splitSide: side, line };
     }
 
