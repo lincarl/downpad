@@ -147,7 +147,7 @@ export class ViewPlace {
     const restore = (): void => {
       frame = null;
       const start = passage?.start?.source;
-      let line = target === "source" && place.line?.at !== start ? place.line : undefined;
+      let line = target === "source" ? place.line : undefined;
       if (target === "source" && !line && start !== undefined) {
         // A block in a folded section shows as the section's heading.
         const row = pane.blocks.rowOf?.(start);

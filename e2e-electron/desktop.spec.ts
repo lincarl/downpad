@@ -2749,7 +2749,8 @@ test("switching from Text keeps a title, link definition or folded heading at th
   const links = Array.from({ length: 40 }, (_, i) => `[stop${i}]: https://example.com/${i}`).join("\n");
   const intro = "Heading before references with a short introduction to this list of sources.";
   const wide = "measure the water ".repeat(60).trim();
-  await writeFile(file, ["# Outbound", intro, links, "Last stop.", "# Return", "```\n" + wide + "\n```", "More stops.\n\n".repeat(40)].join("\n\n"));
+  const notes = Array.from({ length: 40 }, (_, i) => `[note${i}]: https://example.com/note/${i}`).join("\n");
+  await writeFile(file, ["# Outbound", intro, links, "Last stop.", "# Return", wide, notes, "More stops.\n\n".repeat(40)].join("\n\n"));
   await launch(file);
   const resize = (width: number) => app!.evaluate(({ BrowserWindow }, w) => BrowserWindow.getAllWindows()[0]!.setContentSize(w, 760), width);
   await resize(1200);
@@ -2822,6 +2823,42 @@ test("switching from Text keeps a title, link definition or folded heading at th
   await expect(raw.locator(".cm-foldPlaceholder")).toBeVisible();
   await page.getByRole("button", { name: "Next match" }).click();
   await expect(raw.locator(".md-find-current")).toBeInViewport();
+});
+
+test("a view switch with find open makes the match on screen current in the middle of a long code block and of a table row", async () => {
+  const file = path.join(directory, "survey.md");
+  const code = Array.from({ length: 90 }, (_, i) => `step(${i});${i === 5 || i === 60 ? " // gauge" : ""}`).join("\n");
+  const wrapped = `${"measured by hand ".repeat(30)}gauge`;
+  await writeFile(file, ["# Survey", "Before.\n\n".repeat(60), "```js\n" + code + "\n```", `| Left | Right |\n| --- | --- |\n| ${wrapped} | gauge |`, "Then the gauge again.\n\n".repeat(3), "The end.\n\n".repeat(60)].join("\n\n"));
+  await launch(file);
+  const raw = page.locator(".editor-pane-raw:not([hidden])");
+  const count = page.locator(".find-count");
+  const show = async (name: "Text" | "Document") => {
+    await page.getByRole("radio", { name, exact: true }).click();
+    await expect(raw).toHaveCount(name === "Document" ? 0 : 1);
+    await twoFrames();
+  };
+  await show("Text");
+  await page.keyboard.press("Control+h");
+  await page.getByRole("textbox", { name: "Find in document" }).fill("gauge");
+  await expect(count).toHaveText("1 of 7");
+  await page.getByRole("button", { name: "Next match" }).click();
+  await expect(count).toHaveText("2 of 7");
+  await raw.locator(".cm-line", { hasText: "step(52);" }).evaluate((el) => el.scrollIntoView({ block: "start" }));
+  await twoFrames();
+  // The code block's editor is not drawn yet, as it has not been on screen.
+  await show("Document");
+  await expect(count).toHaveText("2 of 7");
+
+  const row = page.locator(".editor-pane-wysiwyg td", { hasText: "measured by hand" });
+  await row.evaluate((el) => {
+    el.scrollIntoView({ block: "start" });
+    el.closest(".editor-area")!.scrollTop += 60;
+  });
+  await twoFrames();
+  await show("Text");
+  await show("Document");
+  await expect(count).toHaveText("3 of 7");
 });
 
 test("returning to the Text view far down a long document shows the paragraph the Document view had at the top", async () => {

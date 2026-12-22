@@ -28,7 +28,7 @@ import {
   revealCell,
   type FrontmatterMatch,
 } from "./frontmatterFind";
-import { firstNotAbove, whereShown, type Shown } from "./findReveal";
+import { whereShown, type Shown } from "./findReveal";
 import { setFrontmatter } from "./frontmatterHistory";
 
 /** What the table side needs from WysiwygEditor. */
@@ -80,8 +80,8 @@ export class DocumentFind {
     this.resume = null;
     if (inPlace) {
       const { next, shown } = searchInPlace(view, query, opts);
-      const first = firstNotAbove(this.matches, (match) => this.whereShown(match));
-      const inTable = first < this.matches.length;
+      const first = this.matches.findIndex((match) => this.whereShown(match) !== "above");
+      const inTable = first >= 0;
       if (inTable) selectMatch(view, -1);
       const current = inTable ? this.whereShown(this.matches[first]) === "shown" : shown;
       this.current = inTable && current ? first : -1;

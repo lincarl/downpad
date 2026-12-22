@@ -30,7 +30,7 @@ import type { AlignedPane } from "../splitAlign";
 import { sourceCodeSpellcheck } from "./spellcheck";
 import { sourceSpelling } from "./liveSpelling";
 import type { FindCounts, FindOptions } from "../wysiwyg/findEngine";
-import { codeMirrorSpan, firstNotAbove, revealSpan, whereCodeMirrorShows } from "../wysiwyg/findReveal";
+import { codeMirrorSpan, lineAtTop, nextMatch, revealSpan, whereCodeMirrorShows } from "../wysiwyg/findReveal";
 import type { DropTarget, SourceEdit } from "../wysiwyg/fileDrop";
 
 /** How long edits and caret moves must pause before the find card recounts.
@@ -664,7 +664,8 @@ export class RawEditor {
   }
 
   private selectInPlace(view: EditorView, matches: readonly Match[]): FindCounts {
-    /** Where the fold that hides `match` starts, if one does. */
+    /** Where the fold that hides `match` starts, if one does. The caret must
+     *  not go inside it, as CodeMirror would open it. */
     const foldAt = (match: Match): number | null => {
       let at: number | null = null;
       foldedRanges(view.state).between(match.from, match.to, (from, to) => {
@@ -672,11 +673,13 @@ export class RawEditor {
       });
       return at;
     };
-    const next = firstNotAbove(matches, (match) => whereCodeMirrorShows(view, match.from, match.to));
+    const top = lineAtTop(view);
+    const next = nextMatch(matches, top, (match) => whereCodeMirrorShows(view, match.from, match.to));
     const match = matches[next];
     const fold = match ? foldAt(match) : null;
     const shown = !!match && fold === null && whereCodeMirrorShows(view, match.from, match.to) === "shown";
-    const caret = fold ?? match?.from ?? matches.at(-1)?.to ?? view.state.selection.main.head;
+    // Without a match further down, Next wraps from the line at the top.
+    const caret = matches.length ? fold ?? match?.from ?? top : view.state.selection.main.head;
     view.dispatch({ selection: shown ? { anchor: match.from, head: match.to } : { anchor: caret } });
     return { current: shown ? next + 1 : 0, total: matches.length };
   }

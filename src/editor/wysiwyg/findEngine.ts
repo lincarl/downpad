@@ -14,7 +14,7 @@ import { Decoration, DecorationSet } from "@milkdown/kit/prose/view";
 import type { EditorView } from "@milkdown/kit/prose/view";
 import type { EditorState } from "@milkdown/kit/prose/state";
 import type { Node as ProseNode } from "@milkdown/kit/prose/model";
-import { codeBlockMatchesView, firstNotAbove, revealMatch, whereMatchShows } from "./findReveal";
+import { blockAtTop, codeBlockMatchesView, nextMatch, revealMatch, whereMatchShows } from "./findReveal";
 import { replaceText } from "./autolinkReplace";
 
 export interface FindOptions {
@@ -223,7 +223,7 @@ export function runSearch(view: EditorView, query: string, opts: FindOptions, se
 export function searchInPlace(view: EditorView, query: string, opts: FindOptions): { next: number; shown: boolean } {
   view.dispatch(view.state.tr.setMeta(findKey, { type: "search", query, opts }));
   const ranges = findKey.getState(view.state)?.ranges ?? [];
-  const next = firstNotAbove(ranges, (range) => whereMatchShows(view, range));
+  const next = nextMatch(ranges, blockAtTop(view), (range) => whereMatchShows(view, range));
   const range = ranges[next];
   const shown = !!range && whereMatchShows(view, range) === "shown";
   if (shown) {

@@ -264,23 +264,48 @@ export function whereMatchShows(view: EditorView, range: MatchRange): Shown {
   const $from = view.state.doc.resolve(range.from);
   if (!$from.parent.type.spec.code) return whereShown(view.dom, matchSpan(view, range));
   const block = view.nodeDOM($from.before());
+  const from = range.from - $from.start();
+  const to = range.to - $from.start();
   const cm = codeMirrorIn(block);
-  if (cm) return whereCodeMirrorShows(cm, range.from - $from.start(), range.to - $from.start());
-  const box = block instanceof HTMLElement ? block.getBoundingClientRect() : null;
-  return box && whereShown(view.dom, box) === "above" ? "above" : "hidden";
+  if (cm) return whereCodeMirrorShows(cm, from, to);
+  const box = block instanceof HTMLElement ? placeholderBox(block, from, to) : null;
+  return box ? whereShown(view.dom, box) : "hidden";
 }
 
-/** The first of `matches`, in the order of the page, that is not above its top
- *  edge, or their number when all are. */
-export function firstNotAbove<T>(matches: readonly T[], where: (match: T) => Shown): number {
+/** The position of the top-level block at the page's top edge, or the end of
+ *  the document when the page has scrolled past all of them. */
+export function blockAtTop(view: EditorView): number {
+  const top = pageTop(view.dom);
+  const starts: number[] = [];
+  view.state.doc.forEach((_node, offset) => starts.push(offset));
   let low = 0;
-  let high = matches.length;
+  let high = starts.length;
   while (low < high) {
     const mid = (low + high) >>> 1;
-    if (where(matches[mid]) === "above") low = mid + 1;
+    const block = view.nodeDOM(starts[mid]);
+    if (block instanceof HTMLElement && block.getBoundingClientRect().bottom <= top) low = mid + 1;
     else high = mid;
   }
-  return low;
+  return starts[low] ?? view.state.doc.content.size;
+}
+
+/** The start of the line at the page's top edge in the Markdown view. */
+export function lineAtTop(cm: CodeMirror): number {
+  cm.requestMeasure();
+  return cm.lineBlockAtHeight(pageTop(cm.contentDOM) - cm.documentTop).from;
+}
+
+function pageTop(inside: Element): number {
+  const page = pageOf(inside);
+  return page ? page.getBoundingClientRect().top + page.clientTop + 1 : 0;
+}
+
+/** The index in `matches` of the first from `from` on that is not above the
+ *  page's top edge, or their number when there is none. */
+export function nextMatch<T extends MatchRange>(matches: readonly T[], from: number, where: (match: T) => Shown): number {
+  let next = matches.findIndex((match) => match.to > from);
+  while (next >= 0 && next < matches.length && where(matches[next]) === "above") next += 1;
+  return next < 0 ? matches.length : next;
 }
 
 /** Give `page` at least `room` pixels above its first line. The pages' CSS
@@ -376,14 +401,22 @@ function revealCodeBlockMatch(view: EditorView, range: MatchRange): boolean {
     return true;
   }
   awaitingEditor.set(view, block);
-  // Until its editor is drawn, the block shows the same text in a placeholder,
-  // which wraps long lines. Crepe draws the editor only once the block is on
-  // screen, so the page may also have to scroll sideways to it.
-  const text = block.querySelector(".milkdown-code-block-placeholder code")?.firstChild;
-  if (!(text instanceof Text)) return false;
-  const span = document.createRange();
-  span.setStart(text, from);
-  span.setEnd(text, to);
-  revealSpan(block, span.getBoundingClientRect());
+  // Crepe draws the editor only once the block is on screen, so the page may
+  // also have to scroll sideways to it.
+  const box = placeholderBox(block, from, to);
+  if (!box) return false;
+  revealSpan(block, box);
   return true;
+}
+
+/** The box of a code block's text from `from` to `to` while its editor is not
+ *  drawn. The block then shows the same text in a placeholder, which wraps
+ *  long lines. */
+function placeholderBox(block: HTMLElement, from: number, to: number): DOMRect | null {
+  const text = block.querySelector(".milkdown-code-block-placeholder code")?.firstChild;
+  if (!(text instanceof Text)) return null;
+  const range = document.createRange();
+  range.setStart(text, from);
+  range.setEnd(text, to);
+  return range.getBoundingClientRect();
 }
