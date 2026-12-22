@@ -814,6 +814,13 @@ export class WysiwygEditor {
   alignedPane(): AlignedPane {
     this.aligned ??= docAlignedPane({
       view: () => this.withView((view) => view, null),
+      sourceStarts: () => this.withView(({ state }) => {
+        const starts = (baselineOf(state) ?? this.baseline)?.blockStarts(state.doc);
+        if (!starts) return null;
+        const prefix = (this.frontmatterBlock?.length ?? 0) + this.frontmatterSeparator.length;
+        const body = starts.map((start) => prefix + start);
+        return this.fmPanel ? [0, ...body] : body;
+      }, null),
       root: () => this.root,
       body: () => this.crepeRoot,
       frontmatter: () => this.fmPanel,

@@ -111,6 +111,7 @@ export type Ending = "line" | "blank" | "html" | "list" | "footnote" | "indented
 
 /** A top-level node of the source. */
 interface SourceItem {
+  start: number;
   /** Its text, from the start of its first line, so it keeps its indent, to
    *  the end of its last line. */
   text: string;
@@ -246,7 +247,7 @@ export class SourceBaseline {
   /** The blocks the first lines of each block Milkdown wrote open on their own
    *  (`headOpens`). */
   private readonly firstOpens = new WeakMap<ProseNode, string>();
-  /** The source split into its nodes, made at the first edit. Null when its
+  /** The source split into its nodes on demand. Null when its
    *  blocks do not match the baseline document's. */
   private layout: SourceLayout | null | undefined;
   /** The last document written, and its Markdown. */
@@ -280,6 +281,14 @@ export class SourceBaseline {
     const blocks = written(childrenOf(doc));
     const before = written(this.blocks);
     return blocks.length === before.length && blocks.every((block, index) => block === before[index]);
+  }
+
+  /** The source line starts already known from opening this document. Never
+   *  parse it again just to find a scroll position. */
+  blockStarts(doc: ProseNode): number[] | null {
+    if ((!this.outline && !this.layout) || !this.holds(doc)) return null;
+    const layout = this.sourceLayout();
+    return layout?.blockItems.map((index) => layout.items[index].start) ?? null;
   }
 
   /** `doc` as Markdown. That is the exact source while the document still says
@@ -1394,6 +1403,7 @@ function layOut(source: string, outline: readonly OutlineNode[], blocks: readonl
     // last line and every gap holds the line break before the next node.
     const text = source.slice(start, node.end).replace(/[\r\n]+$/, "");
     items.push({
+      start,
       text,
       type: node.type,
       lead: node.start - start,

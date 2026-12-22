@@ -2647,6 +2647,60 @@ test("the Split view lines the Markdown up with the document row for row", async
   await expect.poll(misalignment).toBeLessThanOrEqual(1);
 });
 
+test("switching between Document, Split and Text keeps the same passage at the top", async () => {
+  const file = path.join(directory, "field-notes.md");
+  const sections = Array.from({ length: 10 }, (_, index) => [
+    `## Station ${index + 1}`,
+    "The path follows the river through the woods. ".repeat(8).trim(),
+    "- Check the water level\n- Record the temperature",
+    "| Time | Depth |\n| --- | --- |\n| Noon | 2 m |",
+  ].join("\n\n"));
+  await writeFile(file, ["---\ntitle: Field notes\n---", "# Field notes", "![Map](map.png)", "```js\nconst depth = 2;\n```", ...sections].join("\n\n") + "\n");
+  await writeFile(path.join(directory, "map.png"), onePixelPng);
+  await launch(file);
+  await app!.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]!.setContentSize(1100, 760));
+  const area = page.locator(".editor-area");
+  const doc = page.locator(".editor-pane-wysiwyg:not([hidden])");
+  const raw = page.locator(".editor-pane-raw:not([hidden])");
+  type View = "Document" | "Split" | "Text";
+  const show = async (name: View) => {
+    await page.getByRole("radio", { name, exact: true }).click();
+    await expect(doc).toHaveCount(name === "Text" ? 0 : 1);
+    await expect(raw).toHaveCount(name === "Document" ? 0 : 1);
+    if (name === "Split") await expect(doc).toHaveClass(/md-row-aligned/);
+    await page.evaluate(async () => {
+      for (let frame = 0; frame < 5; frame++) await new Promise(requestAnimationFrame);
+    });
+  };
+  const station = (view: View, n: number) => view === "Text"
+    ? raw.locator(".cm-line", { hasText: new RegExp(`^## Station ${n}$`) })
+    : doc.locator("h2", { hasText: new RegExp(`^Station ${n}$`) });
+  const offset = (line: Locator) => line.evaluate((el) =>
+    Math.round(el.getBoundingClientRect().top - el.closest(".editor-area")!.getBoundingClientRect().top));
+  let from: View = "Document";
+  for (const [to, n] of [["Split", 2], ["Text", 3], ["Document", 2], ["Text", 3], ["Split", 2], ["Document", 3]] as const) {
+    const line = station(from, n);
+    await line.evaluate((el) => el.scrollIntoView({ block: "start" }));
+    await expect.poll(async () => Math.abs(await offset(line))).toBeLessThanOrEqual(2);
+    await show(to);
+    for (const view of to === "Split" ? ["Document", "Text"] as const : [to]) {
+      expect.soft(Math.abs(await offset(station(view, n))), `${from} to ${to}, ${view} pane`).toBeLessThanOrEqual(22);
+    }
+    from = to;
+  }
+
+  await page.keyboard.press("Control+h");
+  await expect(page.getByRole("textbox", { name: "Find in document" })).toHaveValue("");
+  await area.evaluate((el) => { el.scrollTop = el.scrollHeight - el.clientHeight - 37; });
+  const last = station("Document", 10);
+  const before = await offset(last);
+  for (let round = 0; round < 2; round++) {
+    await show("Text");
+    await show("Document");
+    expect(Math.abs(await offset(last) - before)).toBeLessThanOrEqual(2);
+  }
+});
+
 test("the aligned Split view keeps its place after a switch to another tab and back", async () => {
   const file = path.join(directory, "aligned-tabs.md");
   // Link reference definitions show only in the Markdown, so the document

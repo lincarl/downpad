@@ -1,9 +1,12 @@
 import { useLayoutEffect, useRef } from "react";
+import { flushSync } from "react-dom";
 import type { Store } from "@/state/store";
+import type { EditorLayout } from "@/state/types";
 import { EditorHost } from "./EditorHost";
 
 export interface EditorIslandProps {
   store: Store;
+  onLayout?(layout: EditorLayout): void;
   onHostReady(host: EditorHost): void;
   onHostDisposed(host: EditorHost): void;
 }
@@ -19,6 +22,7 @@ export interface EditorIslandProps {
  */
 export function EditorIsland({
   store,
+  onLayout,
   onHostReady,
   onHostDisposed,
 }: EditorIslandProps) {
@@ -28,7 +32,7 @@ export function EditorIsland({
     const root = rootRef.current;
     if (!root) return;
 
-    const host = new EditorHost(root, store);
+    const host = new EditorHost(root, store, (layout) => flushSync(() => onLayout?.(layout)));
     onHostReady(host);
 
     return () => {
@@ -38,7 +42,7 @@ export function EditorIsland({
       void host.dispose();
       onHostDisposed(host);
     };
-  }, [onHostDisposed, onHostReady, store]);
+  }, [onHostDisposed, onHostReady, onLayout, store]);
 
   return <div ref={rootRef} className="editor-host flex h-full min-h-0 flex-row" />;
 }

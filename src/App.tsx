@@ -99,6 +99,7 @@ function AppContent({ store }: { store: Store }) {
   const recentHostRef = useRef<HTMLDivElement>(null);
   const findHostRef = useRef<HTMLDivElement>(null);
   const [editorHost, setEditorHost] = useState<EditorHost | null>(null);
+  const [paneLayout, setPaneLayout] = useState<EditorLayout | null>(null);
   const [recentSummary, setRecentSummary] = useState("");
   const runtimeRefs = {
     editorArea: editorAreaRef,
@@ -117,7 +118,9 @@ function AppContent({ store }: { store: Store }) {
   useDocumentTitle(state.activeTabId, state.doc.filePath);
 
   const editorVisible = state.view !== "recent";
-  const editorLayout = editorVisible ? shownLayout(state) : "document";
+  // The chosen layout can be ahead of the visible panes while an editor builds.
+  // Changing the scroll container then would lose the old view's place.
+  const editorLayout = editorVisible ? paneLayout ?? shownLayout(state) : "document";
   const documentTab = editorVisible && editorLayout === "document" ? state.activeTabId : null;
 
   useEffect(() => {
@@ -171,6 +174,7 @@ function AppContent({ store }: { store: Store }) {
             >
               <EditorIsland
                 store={store}
+                onLayout={setPaneLayout}
                 onHostReady={onEditorHostReady}
                 onHostDisposed={onEditorHostDisposed}
               />

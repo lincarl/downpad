@@ -16,6 +16,7 @@ import { Decoration, DecorationSet, type EditorView } from "@milkdown/kit/prose/
 import type { Node as ProseNode } from "@milkdown/kit/prose/model";
 import { $prose } from "@milkdown/kit/utils";
 import { textKey, type AlignedPane, type BlockKind, type OutlineBlock } from "../splitAlign";
+import { showBlockAt } from "./offscreenBlocks";
 
 /** The class that turns the alignment's space on in the document pane. */
 export const ROW_ALIGNED = "md-row-aligned";
@@ -160,6 +161,7 @@ function describe(set: DecorationSet | undefined, doc: ProseNode): string {
 /** The parts of the document pane the alignment needs, read when used,
  *  since the frontmatter disclosure comes and goes. */
 export interface DocPaneParts {
+  sourceStarts?: () => number[] | null;
   view: () => EditorView | null;
   /** The pane, which scrolls. */
   root: () => HTMLElement | null;
@@ -199,6 +201,11 @@ export function docAlignedPane(parts: DocPaneParts): AlignedPane {
   const blockKey = ({ at, text }: { at: number; text: boolean }): string => `${at}${text ? "t" : "b"}`;
   let outlined: { doc: ProseNode; frontmatter: boolean; outline: OutlineBlock[] } | null = null;
   return {
+    sourceStarts: parts.sourceStarts,
+    reveal: (at) => {
+      const view = parts.view();
+      if (view && at >= 0) showBlockAt(view, at);
+    },
     outline: () => {
       const view = parts.view();
       if (!view) return null;
