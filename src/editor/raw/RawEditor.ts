@@ -678,8 +678,11 @@ export class RawEditor {
     const match = matches[next];
     const fold = match ? foldAt(match) : null;
     const shown = !!match && fold === null && whereCodeMirrorShows(view, match.from, match.to) === "shown";
-    // Without a match further down, Next wraps from the line at the top.
-    const caret = matches.length ? fold ?? match?.from ?? top : view.state.selection.main.head;
+    // Without a match further down, Next wraps and Previous goes to the last
+    // one, which can be in the line at the top.
+    const last = matches.at(-1);
+    const passed = last && last.to > top ? foldAt(last) ?? last.to : top;
+    const caret = last ? fold ?? match?.from ?? passed : view.state.selection.main.head;
     view.dispatch({ selection: shown ? { anchor: match.from, head: match.to } : { anchor: caret } });
     return { current: shown ? next + 1 : 0, total: matches.length };
   }

@@ -2825,11 +2825,11 @@ test("switching from Text keeps a title, link definition or folded heading at th
   await expect(raw.locator(".md-find-current")).toBeInViewport();
 });
 
-test("a view switch with find open makes the match on screen current in the middle of a long code block and of a table row", async () => {
+test("find goes on from the page after a view switch, in the middle of a code block, a table row and a long paragraph", async () => {
   const file = path.join(directory, "survey.md");
   const code = Array.from({ length: 90 }, (_, i) => `step(${i});${i === 5 || i === 60 ? " // gauge" : ""}`).join("\n");
   const wrapped = `${"measured by hand ".repeat(30)}gauge`;
-  await writeFile(file, ["# Survey", "Before.\n\n".repeat(60), "```js\n" + code + "\n```", `| Left | Right |\n| --- | --- |\n| ${wrapped} | gauge |`, "Then the gauge again.\n\n".repeat(3), "The end.\n\n".repeat(60)].join("\n\n"));
+  await writeFile(file, ["# Survey", "Before.\n\n".repeat(60), "```js\n" + code + "\n```", `| Left | Right |\n| --- | --- |\n| ${wrapped} | gauge |`, "Then the gauge again.\n\n".repeat(3), `The last gauge. ${"Then plain words. ".repeat(250)}`, "The end.\n\n".repeat(60)].join("\n\n"));
   await launch(file);
   const raw = page.locator(".editor-pane-raw:not([hidden])");
   const count = page.locator(".find-count");
@@ -2841,14 +2841,16 @@ test("a view switch with find open makes the match on screen current in the midd
   await show("Text");
   await page.keyboard.press("Control+h");
   await page.getByRole("textbox", { name: "Find in document" }).fill("gauge");
-  await expect(count).toHaveText("1 of 7");
+  await expect(count).toHaveText("1 of 8");
   await page.getByRole("button", { name: "Next match" }).click();
-  await expect(count).toHaveText("2 of 7");
+  await expect(count).toHaveText("2 of 8");
   await raw.locator(".cm-line", { hasText: "step(52);" }).evaluate((el) => el.scrollIntoView({ block: "start" }));
   await twoFrames();
-  // The code block's editor is not drawn yet, as it has not been on screen.
+  // The code block's editor is not drawn yet, so no match counts as shown.
   await show("Document");
-  await expect(count).toHaveText("2 of 7");
+  await expect(count).toHaveText("0 of 8");
+  await page.getByRole("button", { name: "Next match" }).click();
+  await expect(count).toHaveText("2 of 8");
 
   const row = page.locator(".editor-pane-wysiwyg td", { hasText: "measured by hand" });
   await row.evaluate((el) => {
@@ -2858,7 +2860,17 @@ test("a view switch with find open makes the match on screen current in the midd
   await twoFrames();
   await show("Text");
   await show("Document");
-  await expect(count).toHaveText("3 of 7");
+  await expect(count).toHaveText("3 of 8");
+
+  await page.locator(".editor-pane-wysiwyg p", { hasText: "The last gauge." }).evaluate((el) => {
+    el.scrollIntoView({ block: "start" });
+    el.closest(".editor-area")!.scrollTop += el.getBoundingClientRect().height / 2;
+  });
+  await twoFrames();
+  await show("Text");
+  await expect(count).toHaveText("0 of 8");
+  await page.getByRole("button", { name: "Previous match" }).click();
+  await expect(count).toHaveText("8 of 8");
 });
 
 test("returning to the Text view far down a long document shows the paragraph the Document view had at the top", async () => {

@@ -268,28 +268,42 @@ export function whereMatchShows(view: EditorView, range: MatchRange): Shown {
   const to = range.to - $from.start();
   const cm = codeMirrorIn(block);
   if (cm) return whereCodeMirrorShows(cm, from, to);
+  // The placeholder wraps long lines, which the editor drawn in its place does
+  // not, so a match that shows there can end up off to the side.
   const box = block instanceof HTMLElement ? placeholderBox(block, from, to) : null;
-  return box ? whereShown(view.dom, box) : "hidden";
+  return box && whereShown(view.dom, box) === "above" ? "above" : "hidden";
 }
 
-/** The position of the top-level block at the page's top edge, or the end of
- *  the document when the page has scrolled past all of them. */
+/** The position of what is at the page's top edge, as far down as blocks lie
+ *  below each other. That is a paragraph or a list item, a table's row, whose
+ *  cells lie side by side, or a line of a drawn code block. */
 export function blockAtTop(view: EditorView): number {
   const top = pageTop(view.dom);
-  const starts: number[] = [];
-  view.state.doc.forEach((_node, offset) => starts.push(offset));
-  let low = 0;
-  let high = starts.length;
-  while (low < high) {
-    const mid = (low + high) >>> 1;
-    const block = view.nodeDOM(starts[mid]);
-    if (block instanceof HTMLElement && block.getBoundingClientRect().bottom <= top) low = mid + 1;
-    else high = mid;
+  let parent = view.state.doc;
+  let start = 0;
+  for (;;) {
+    const starts: number[] = [];
+    parent.forEach((_node, offset) => starts.push(start + offset));
+    let low = 0;
+    let high = starts.length;
+    while (low < high) {
+      const mid = (low + high) >>> 1;
+      const block = view.nodeDOM(starts[mid]);
+      if (block instanceof HTMLElement && block.getBoundingClientRect().bottom <= top) low = mid + 1;
+      else high = mid;
+    }
+    if (low === starts.length) return start + parent.content.size;
+    const at = starts[low];
+    const node = parent.child(low);
+    const cm = node.type.spec.code ? codeMirrorIn(view.nodeDOM(at)) : null;
+    if (cm) return at + 1 + lineAtTop(cm);
+    if (node.isTextblock || node.childCount === 0 || node.type.spec.tableRole === "row") return at;
+    parent = node;
+    start = at + 1;
   }
-  return starts[low] ?? view.state.doc.content.size;
 }
 
-/** The start of the line at the page's top edge in the Markdown view. */
+/** The start of the line at the page's top edge. */
 export function lineAtTop(cm: CodeMirror): number {
   cm.requestMeasure();
   return cm.lineBlockAtHeight(pageTop(cm.contentDOM) - cm.documentTop).from;

@@ -109,10 +109,8 @@ export class ViewPlace {
 
   change(area: HTMLElement, doc: Pane, source: Pane, from: EditorLayout, to: EditorLayout): () => void {
     const panes = { doc, source };
-    // Find scrolls only the split's document pane, so while the panes are
-    // apart that is the one being read.
-    const together = Math.abs(doc.el.scrollTop - source.el.scrollTop) <= 1;
-    const side = from === "markdown" || (from === "split" && to === "markdown" && together) ? "source" : "doc";
+    // Find scrolls only the split's document pane, which is then the one read.
+    const side = from === "markdown" || (from === "split" && to === "markdown" && !this.sync.isAhead(doc.el)) ? "source" : "doc";
     const before = from === "document" ? area : panes[side].el;
     // Keep the original passage across a round trip. A shorter view can only
     // scroll to its end, and even an unclamped scroll rounds to whole pixels.
