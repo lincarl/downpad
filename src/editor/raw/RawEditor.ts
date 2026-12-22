@@ -6,7 +6,7 @@
 import { EditorView, basicSetup } from "codemirror";
 import { isolateHistory } from "@codemirror/commands";
 import { ChangeSet, Compartment, EditorSelection, EditorState, type Extension, type Text } from "@codemirror/state";
-import { syntaxHighlighting, syntaxTree } from "@codemirror/language";
+import { foldedRanges, syntaxHighlighting, syntaxTree } from "@codemirror/language";
 import {
   SearchQuery,
   findNext as findNextMatch,
@@ -30,7 +30,7 @@ import type { AlignedPane } from "../splitAlign";
 import { sourceCodeSpellcheck } from "./spellcheck";
 import { sourceSpelling } from "./liveSpelling";
 import type { FindCounts, FindOptions } from "../wysiwyg/findEngine";
-import { codeMirrorSpan, revealSpan, whereShown } from "../wysiwyg/findReveal";
+import { codeMirrorSpan, firstNotAbove, revealSpan, whereCodeMirrorShows } from "../wysiwyg/findReveal";
 import type { DropTarget, SourceEdit } from "../wysiwyg/fileDrop";
 
 /** How long edits and caret moves must pause before the find card recounts.
@@ -623,14 +623,14 @@ export class RawEditor {
    * Drive CodeMirror's search state from the application's find card. When no
    * match is selected, select the first one, unless `selectFirst` is false.
    * With `selectFirst`, the selected match is then scrolled clear of the card.
-   * With `from`, nothing scrolls. The first match from there on that is not
-   * above the screen is selected if it shows. Otherwise the caret goes before
-   * it, so Next goes to it and a keystroke does not replace it unseen.
+   * With `inPlace`, nothing scrolls. The first match that is not above the
+   * screen is selected if it shows. Otherwise the caret goes before it, so Next
+   * goes to it and a keystroke does not replace it unseen.
    */
   searchText(
     query: string,
     opts: FindOptions,
-    { replacement = "", selectFirst = true, from }: { replacement?: string; selectFirst?: boolean; from?: number } = {},
+    { replacement = "", selectFirst = true, inPlace = false }: { replacement?: string; selectFirst?: boolean; inPlace?: boolean } = {},
   ): FindCounts {
     const view = this.view;
     if (!view) return { current: 0, total: 0 };
@@ -643,26 +643,9 @@ export class RawEditor {
       test: outsideImageData,
     });
     view.dispatch({ effects: setSearchQuery.of(searchQuery) });
-    if (!query || !searchQuery.valid) return { current: 0, total: 0 };
-
-    const matches = this.matches(searchQuery);
+    const matches = query && searchQuery.valid ? this.matches(searchQuery) : [];
+    if (inPlace) return this.selectInPlace(view, matches);
     if (!matches.length) return { current: 0, total: 0 };
-    if (from !== undefined) {
-      // The page may have just scrolled here. With a measurement pending,
-      // coordsAtPos first draws the lines that show now.
-      view.requestMeasure();
-      const where = (match: Match) => {
-        const span = codeMirrorSpan(view, match.from, match.to);
-        return span ? whereShown(view.scrollDOM, span) : match.from < view.viewport.from ? "above" : "below";
-      };
-      let next = matches.findIndex((match) => match.from >= from);
-      if (next < 0) next = matches.length;
-      while (next < matches.length && where(matches[next]) === "above") next += 1;
-      const match = matches[next];
-      const shown = !!match && where(match) === "shown";
-      view.dispatch({ selection: shown ? { anchor: match.from, head: match.to } : { anchor: match?.from ?? from } });
-      return { current: shown ? next + 1 : 0, total: matches.length };
-    }
     const selection = view.state.selection.main;
     let current = matches.findIndex(
       ({ from, to }) => selection.from === from && selection.to === to,
@@ -678,6 +661,24 @@ export class RawEditor {
     }
     if (selectFirst) this.revealSelection();
     return { current: current + 1, total: matches.length };
+  }
+
+  private selectInPlace(view: EditorView, matches: readonly Match[]): FindCounts {
+    /** Where the fold that hides `match` starts, if one does. */
+    const foldAt = (match: Match): number | null => {
+      let at: number | null = null;
+      foldedRanges(view.state).between(match.from, match.to, (from, to) => {
+        if (from < match.to && to > match.from) at = Math.min(at ?? from, from);
+      });
+      return at;
+    };
+    const next = firstNotAbove(matches, (match) => whereCodeMirrorShows(view, match.from, match.to));
+    const match = matches[next];
+    const fold = match ? foldAt(match) : null;
+    const shown = !!match && fold === null && whereCodeMirrorShows(view, match.from, match.to) === "shown";
+    const caret = fold ?? match?.from ?? matches.at(-1)?.to ?? view.state.selection.main.head;
+    view.dispatch({ selection: shown ? { anchor: match.from, head: match.to } : { anchor: caret } });
+    return { current: shown ? next + 1 : 0, total: matches.length };
   }
 
   findNext(): FindCounts {

@@ -884,8 +884,8 @@ export class WysiwygEditor {
     return counts.reduce((total, count) => total + count, 0);
   }
 
-  search(query: string, opts: FindOptions, from?: number): FindCounts {
-    return this.withView((v) => this.find.search(v, query, opts, from), NO_MATCHES);
+  search(query: string, opts: FindOptions, inPlace = false): FindCounts {
+    return this.withView((v) => this.find.search(v, query, opts, inPlace), NO_MATCHES);
   }
 
   findNext(): FindCounts {

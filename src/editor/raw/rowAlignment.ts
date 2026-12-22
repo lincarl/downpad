@@ -7,7 +7,7 @@
 
 import { ensureSyntaxTree, syntaxTree } from "@codemirror/language";
 import { RangeSetBuilder, StateEffect, StateField, type EditorState, type Extension } from "@codemirror/state";
-import { Decoration, EditorView, WidgetType, type DecorationSet } from "@codemirror/view";
+import { Decoration, EditorView, WidgetType, type BlockInfo, type DecorationSet } from "@codemirror/view";
 import { textKey, type AlignedPane, type BlockKind, type OutlineBlock, type Spacer } from "../splitAlign";
 
 /** A node of the Markdown syntax tree. */
@@ -185,6 +185,12 @@ function spaceAbove(set: DecorationSet, positions: readonly number[]): number[] 
   return totals;
 }
 
+/** The height of a line without the spacer above it. */
+function rowHeight(view: EditorView, line: BlockInfo): number {
+  const [before, through] = spaceAbove(view.state.field(spacers), [line.from, line.from + 1]);
+  return line.height - (through - before);
+}
+
 /** A spacer set as a sorted list, to tell whether a new one differs. */
 function describe(set: DecorationSet): string {
   const parts: string[] = [];
@@ -216,10 +222,15 @@ export function rawAlignedPane(
       if (!editor) return;
       const top = pane.getBoundingClientRect().top - editor.documentTop;
       const line = editor.lineBlockAtHeight(top + 0.5);
-      const [before, through] = spaceAbove(editor.state.field(spacers), [line.from, line.from + 1]);
-      return { at: line.from, offset: Math.max(0, top - line.top - (through - before)) };
+      const height = rowHeight(editor, line);
+      return { at: line.from, fraction: Math.max(0, (top - (line.bottom - height)) / height) };
     },
-    rowOf: (at) => view()?.lineBlockAt(at).from,
+    rowOf: (at) => {
+      const editor = view();
+      if (!editor) return;
+      const line = editor.lineBlockAt(at);
+      return { at: line.from, height: rowHeight(editor, line) };
+    },
     reveal: (at) => {
       // Unlike lineBlockAt, this finishes the pending measurement at the new
       // width. Scrolling first can leave the line at the top undrawn.

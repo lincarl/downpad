@@ -28,6 +28,7 @@ import {
   revealCell,
   type FrontmatterMatch,
 } from "./frontmatterFind";
+import { firstNotAbove, whereShown, type Shown } from "./findReveal";
 import { setFrontmatter } from "./frontmatterHistory";
 
 /** What the table side needs from WysiwygEditor. */
@@ -72,19 +73,19 @@ export class DocumentFind {
 
   constructor(private readonly host: FrontmatterHost) {}
 
-  /** Search the table and the document and make the first match current. With
-   *  `from`, search in place from that document position, or from the table
-   *  when it is negative (`searchInPlace`). */
-  search(view: EditorView, query: string, opts: FindOptions, from?: number): FindCounts {
+  /** Search the table and the document and make the first match current, or
+   *  with `inPlace` the first on screen, without scrolling (`searchInPlace`). */
+  search(view: EditorView, query: string, opts: FindOptions, inPlace = false): FindCounts {
     this.setQuery(query, opts);
     this.resume = null;
-    if (from !== undefined) {
-      const table = this.matches.length;
-      const { next, shown } = searchInPlace(view, query, opts, from);
-      const inTable = from < 0 && table > 0;
+    if (inPlace) {
+      const { next, shown } = searchInPlace(view, query, opts);
+      const first = firstNotAbove(this.matches, (match) => this.whereShown(match));
+      const inTable = first < this.matches.length;
       if (inTable) selectMatch(view, -1);
-      this.current = -1;
-      this.resume = inTable ? 0 : shown ? null : table + next;
+      const current = inTable ? this.whereShown(this.matches[first]) === "shown" : shown;
+      this.current = inTable && current ? first : -1;
+      this.resume = current ? null : inTable ? first : this.matches.length + next;
       this.paint(false);
       return this.counts(view);
     }
@@ -92,6 +93,17 @@ export class DocumentFind {
     runSearch(view, query, opts, this.current < 0);
     this.paint(true);
     return this.counts(view);
+  }
+
+  private whereShown(match: FrontmatterMatch): Shown {
+    const panel = this.host.panel();
+    if (!panel) return "hidden";
+    const box = matchRange(panel, match)?.getBoundingClientRect();
+    if (box?.height) return whereShown(panel, box);
+    // In a closed table, which Next opens. Its end tells whether the page has
+    // scrolled past it.
+    const { left, bottom } = panel.getBoundingClientRect();
+    return whereShown(panel, { left, right: left, top: bottom, bottom }) === "above" ? "above" : "hidden";
   }
 
   /** Step `delta` matches forward or back, wrapping around the whole list. */

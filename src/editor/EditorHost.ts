@@ -687,12 +687,12 @@ export class EditorHost implements FindController {
 
   search(query: string, opts: FindOptions, mode?: "keepPlace"): FindCounts {
     if (this.disposed) return NO_MATCHES;
-    const start = mode === "keepPlace" ? this.viewPlace.start : null;
-    if (!start) this.suppressMirrorScroll();
+    const inPlace = mode === "keepPlace" && this.viewPlace.holds;
+    if (!inPlace) this.suppressMirrorScroll();
     const counts = this.layout === "markdown"
-      ? this.activeRaw()?.searchText(query, opts, { from: start?.source }) ?? NO_MATCHES
-      : this.activeWysiwyg()?.search(query, opts, start?.doc) ?? NO_MATCHES;
-    if (counts.total && !start) this.viewPlace.forget();
+      ? this.activeRaw()?.searchText(query, opts, { inPlace }) ?? NO_MATCHES
+      : this.activeWysiwyg()?.search(query, opts, inPlace) ?? NO_MATCHES;
+    if (counts.total && !inPlace) this.viewPlace.forget();
     return counts;
   }
   next(): FindCounts {

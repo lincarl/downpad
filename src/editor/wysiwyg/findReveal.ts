@@ -234,24 +234,53 @@ function roomFor(inside: Element, span: Span, dx = 0): { page: HTMLElement; top:
   return { page, top, start, bottom };
 }
 
-/** Where `span` is on the page around `inside`. A span that the page's edge
- *  or the find card covers counts as above or below. */
-export function whereShown(inside: Element, span: Span): "above" | "shown" | "below" {
+/** Whether a match starts above the page's top edge, shows in full, or is
+ *  hidden further down, off to the side or under the find card. */
+export type Shown = "above" | "shown" | "hidden";
+
+export function whereShown(inside: Element, span: Span): Shown {
   const room = roomFor(inside, span);
-  if (!room || span.bottom > room.bottom) return "below";
-  return span.top < room.start ? "above" : "shown";
+  if (!room) return "hidden";
+  if (span.top < room.top - 1) return "above";
+  if (span.top < room.start - 1 || span.bottom > room.bottom + 1) return "hidden";
+  for (const { low, high } of sidewaysScrollers(inside)) {
+    if (span.left < low - 1 || span.right > high + 1) return "hidden";
+  }
+  return "shown";
 }
 
-/** Where a match is on the page (`whereShown`). One in a code block that has
- *  not been drawn counts as below. */
-export function whereMatchShows(view: EditorView, range: MatchRange): "above" | "shown" | "below" {
+/** `whereShown` for the text from `from` to `to` in a CodeMirror editor. */
+export function whereCodeMirrorShows(cm: CodeMirror, from: number, to: number): Shown {
+  // The page may have just scrolled here. With a measurement pending,
+  // coordsAtPos first draws the lines that show now.
+  cm.requestMeasure();
+  const span = codeMirrorSpan(cm, from, to);
+  if (!span) return from < cm.viewport.from ? "above" : "hidden";
+  return whereShown(cm.contentDOM, span);
+}
+
+/** `whereShown` for a match in the document. */
+export function whereMatchShows(view: EditorView, range: MatchRange): Shown {
   const $from = view.state.doc.resolve(range.from);
-  if ($from.parent.type.spec.code) {
-    const cm = codeMirrorIn(view.nodeDOM($from.before()));
-    const span = cm && codeMirrorSpan(cm, range.from - $from.start(), range.to - $from.start());
-    return span ? whereShown(view.dom, span) : "below";
+  if (!$from.parent.type.spec.code) return whereShown(view.dom, matchSpan(view, range));
+  const block = view.nodeDOM($from.before());
+  const cm = codeMirrorIn(block);
+  if (cm) return whereCodeMirrorShows(cm, range.from - $from.start(), range.to - $from.start());
+  const box = block instanceof HTMLElement ? block.getBoundingClientRect() : null;
+  return box && whereShown(view.dom, box) === "above" ? "above" : "hidden";
+}
+
+/** The first of `matches`, in the order of the page, that is not above its top
+ *  edge, or their number when all are. */
+export function firstNotAbove<T>(matches: readonly T[], where: (match: T) => Shown): number {
+  let low = 0;
+  let high = matches.length;
+  while (low < high) {
+    const mid = (low + high) >>> 1;
+    if (where(matches[mid]) === "above") low = mid + 1;
+    else high = mid;
   }
-  return whereShown(view.dom, matchSpan(view, range));
+  return low;
 }
 
 /** Give `page` at least `room` pixels above its first line. The pages' CSS
@@ -299,17 +328,23 @@ function cardOver(left: number, right: number): DOMRect | null {
  * far the span moved left.
  */
 function centerSideways(inside: Element, left: number, right: number): number {
+  const [scroller] = sidewaysScrollers(inside);
+  if (!scroller) return 0;
+  const { el, low, high } = scroller;
+  if (left >= low && right <= high) return 0;
+  const from = el.scrollLeft;
+  el.scrollLeft = from + (left + right) / 2 - (low + high) / 2;
+  return el.scrollLeft - from;
+}
+
+/** The ancestors of `inside` that scroll sideways, nearest first, and from
+ *  where to where each shows its content, without borders or scroll bars. */
+function* sidewaysScrollers(inside: Element): Generator<{ el: HTMLElement; low: number; high: number }> {
   for (let el = inside.parentElement; el; el = el.parentElement) {
     if (el.scrollWidth <= el.clientWidth || !/auto|scroll/.test(getComputedStyle(el).overflowX)) continue;
-    // The part of the element that shows its content, without borders or scroll bars.
     const low = el.getBoundingClientRect().left + el.clientLeft;
-    const high = low + el.clientWidth;
-    if (left >= low && right <= high) return 0;
-    const from = el.scrollLeft;
-    el.scrollLeft = from + (left + right) / 2 - (low + high) / 2;
-    return el.scrollLeft - from;
+    yield { el, low, high: low + el.clientWidth };
   }
-  return 0;
 }
 
 /** Scroll to a match inside a code block. False when `range` is not in one. */

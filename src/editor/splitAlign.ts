@@ -372,8 +372,11 @@ export interface AlignedPane {
   /** The pane's blocks, or null while it has none to pair. */
   outline(complete?: boolean): readonly OutlineBlock[] | null;
   sourceStarts?(): number[] | null;
-  lineAtTop?(): { at: number; offset: number } | undefined;
-  rowOf?(at: number): number | undefined;
+  /** The line at the top edge and how far the edge is down it, from 0 to 1. */
+  lineAtTop?(): { at: number; fraction: number } | undefined;
+  /** The line that shows the text at `at`, and its height without the space
+   *  above it. In a folded section that is the section's heading. */
+  rowOf?(at: number): { at: number; height: number } | undefined;
   reveal?(at: number): void;
   /** Where each of `blocks` lines up (`AnchorTops`), where space above it
    *  would go in (`starts`), and where the pane's content ends, without added

@@ -2748,7 +2748,8 @@ test("switching from Text keeps a title, link definition or folded heading at th
   const file = path.join(directory, "route.md");
   const links = Array.from({ length: 40 }, (_, i) => `[stop${i}]: https://example.com/${i}`).join("\n");
   const intro = "Heading before references with a short introduction to this list of sources.";
-  await writeFile(file, ["# Outbound", intro, links, "Last stop.", "# Return", "More stops.\n\n".repeat(40)].join("\n\n"));
+  const wide = "measure the water ".repeat(60).trim();
+  await writeFile(file, ["# Outbound", intro, links, "Last stop.", "# Return", "```\n" + wide + "\n```", "More stops.\n\n".repeat(40)].join("\n\n"));
   await launch(file);
   const resize = (width: number) => app!.evaluate(({ BrowserWindow }, w) => BrowserWindow.getAllWindows()[0]!.setContentSize(w, 760), width);
   await resize(1200);
@@ -2791,7 +2792,18 @@ test("switching from Text keeps a title, link definition or folded heading at th
   await twoFrames();
   await atTop(link);
 
+  // Halfway down a line that takes fewer rows in the wider pane.
+  const long = raw.locator(".cm-line", { hasText: "measure the water" });
+  const passed = () => long.evaluate((el) => {
+    const { top, height } = el.getBoundingClientRect();
+    return (el.closest(".editor-area")!.getBoundingClientRect().top - top) / height;
+  });
+  await scrollTo(long);
+  await long.evaluate((el) => { el.closest(".editor-pane")!.scrollTop += el.getBoundingClientRect().height / 2; });
+  await twoFrames();
+  expect(await passed()).toBeCloseTo(0.5, 1);
   await show("Text");
+  expect(await passed()).toBeCloseTo(0.5, 1);
   await raw.evaluate((el) => { el.scrollTop = 0; });
   await raw.locator('.cm-foldGutter span[title="Fold line"]').first().click();
   await expect(raw.locator(".cm-foldPlaceholder")).toBeVisible();
@@ -2799,6 +2811,17 @@ test("switching from Text keeps a title, link definition or folded heading at th
   await scrollTo(page.locator(".editor-pane-wysiwyg p", { hasText: "Last stop." }));
   await show("Text");
   await atTop(title);
+
+  // A match in the folded section is not on screen, so it stays unselected.
+  await show("Document");
+  await page.keyboard.press("Control+h");
+  await page.getByRole("textbox", { name: "Find in document" }).fill("short introduction");
+  await expect(page.locator(".find-count")).toHaveText("1 of 1");
+  await show("Text");
+  await expect(page.locator(".find-count")).toHaveText("0 of 1");
+  await expect(raw.locator(".cm-foldPlaceholder")).toBeVisible();
+  await page.getByRole("button", { name: "Next match" }).click();
+  await expect(raw.locator(".md-find-current")).toBeInViewport();
 });
 
 test("returning to the Text view far down a long document shows the paragraph the Document view had at the top", async () => {

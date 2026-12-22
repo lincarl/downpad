@@ -14,7 +14,7 @@ import { Decoration, DecorationSet } from "@milkdown/kit/prose/view";
 import type { EditorView } from "@milkdown/kit/prose/view";
 import type { EditorState } from "@milkdown/kit/prose/state";
 import type { Node as ProseNode } from "@milkdown/kit/prose/model";
-import { codeBlockMatchesView, revealMatch, whereMatchShows } from "./findReveal";
+import { codeBlockMatchesView, firstNotAbove, revealMatch, whereMatchShows } from "./findReveal";
 import { replaceText } from "./autolinkReplace";
 
 export interface FindOptions {
@@ -216,16 +216,14 @@ export function runSearch(view: EditorView, query: string, opts: FindOptions, se
   return selectMatch(view, select ? 0 : -1);
 }
 
-/** Search without scrolling. Of the matches from `from` on, the first that is
- *  not above the screen becomes current if it shows. One that does not show is
- *  not selected, as the next keystroke would replace it unseen. Returns its
- *  index, which is the number of matches when there is none. */
-export function searchInPlace(view: EditorView, query: string, opts: FindOptions, from: number): { next: number; shown: boolean } {
+/** Search without scrolling. The first match that is not above the screen
+ *  becomes current if it shows. One that does not show is not selected, as the
+ *  next keystroke would replace it unseen. Returns its index, which is the
+ *  number of matches when there is none. */
+export function searchInPlace(view: EditorView, query: string, opts: FindOptions): { next: number; shown: boolean } {
   view.dispatch(view.state.tr.setMeta(findKey, { type: "search", query, opts }));
   const ranges = findKey.getState(view.state)?.ranges ?? [];
-  let next = ranges.findIndex((range) => range.from >= from);
-  if (next < 0) next = ranges.length;
-  while (next < ranges.length && whereMatchShows(view, ranges[next]) === "above") next += 1;
+  const next = firstNotAbove(ranges, (range) => whereMatchShows(view, range));
   const range = ranges[next];
   const shown = !!range && whereMatchShows(view, range) === "shown";
   if (shown) {

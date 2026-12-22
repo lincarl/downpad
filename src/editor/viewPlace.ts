@@ -51,7 +51,7 @@ interface Pane {
 
 interface Place {
   passage: Passage | null;
-  line?: { at: number; offset: number };
+  line?: { at: number; fraction: number };
   splitSide: Side;
   above: number;
 }
@@ -93,8 +93,8 @@ export class ViewPlace {
 
   constructor(private readonly split: SplitAlignment, private readonly sync: ScrollSync) {}
 
-  get start(): Pick<Anchor, "doc" | "source"> | null {
-    return this.held && (this.held.place.passage?.start ?? { doc: -1, source: 0 });
+  get holds(): boolean {
+    return this.held !== null;
   }
 
   forget(): void {
@@ -151,10 +151,10 @@ export class ViewPlace {
       if (target === "source" && !line && start !== undefined) {
         // A block in a folded section shows as the section's heading.
         const row = pane.blocks.rowOf?.(start);
-        if (row !== undefined && row !== start) line = { at: row, offset: 0 };
+        if (row && row.at !== start) line = { at: row.at, fraction: 0 };
       }
       const natural = line
-        ? (pane.blocks.measure([{ at: line.at, text: false }], true)?.tops[0] ?? NaN) + line.offset
+        ? (pane.blocks.measure([{ at: line.at, text: false }], true)?.tops[0] ?? NaN) + line.fraction * (pane.blocks.rowOf?.(line.at)?.height ?? 0)
         : passage ? heightAt(passage, heights(pane, target, scroller)) : 0;
       const top = passage ? this.split.withSpace(target, natural, above) : 0;
       if (!Number.isFinite(top)) return this.forget();
