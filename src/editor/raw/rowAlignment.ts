@@ -7,7 +7,7 @@
 
 import { ensureSyntaxTree, syntaxTree } from "@codemirror/language";
 import { RangeSetBuilder, StateEffect, StateField, type EditorState, type Extension } from "@codemirror/state";
-import { Decoration, EditorView, WidgetType, type DecorationSet } from "@codemirror/view";
+import { Decoration, EditorView, WidgetType, type BlockInfo, type DecorationSet } from "@codemirror/view";
 import { textKey, type AlignedPane, type BlockKind, type OutlineBlock, type Spacer } from "../splitAlign";
 
 /** A node of the Markdown syntax tree. */
@@ -114,10 +114,10 @@ function blocksIn(state: EditorState, parent: SyntaxNode): OutlineBlock[] {
 }
 
 /** The outline of the Markdown text, its top-level blocks each with the
- *  blocks it holds. Covers as much of the text as the parser has read, after
- *  waiting briefly for it to reach the end, and says whether it reached it. */
-export function sourceOutline(state: EditorState): { outline: OutlineBlock[]; complete: boolean } {
-  const complete = ensureSyntaxTree(state, state.doc.length, PARSE_TIMEOUT_MS);
+ *  blocks it holds. Covers as much of the text as the parser has read within
+ *  the time allowed and says whether it reached the end. */
+export function sourceOutline(state: EditorState, timeout = PARSE_TIMEOUT_MS): { outline: OutlineBlock[]; complete: boolean } {
+  const complete = ensureSyntaxTree(state, state.doc.length, timeout);
   return { outline: blocksIn(state, (complete ?? syntaxTree(state)).topNode), complete: complete !== null };
 }
 
@@ -185,6 +185,12 @@ function spaceAbove(set: DecorationSet, positions: readonly number[]): number[] 
   return totals;
 }
 
+/** The height of a line without the spacer above it. */
+function rowHeight(view: EditorView, line: BlockInfo): number {
+  const [before, through] = spaceAbove(view.state.field(spacers), [line.from, line.from + 1]);
+  return line.height - (through - before);
+}
+
 /** A spacer set as a sorted list, to tell whether a new one differs. */
 function describe(set: DecorationSet): string {
   const parts: string[] = [];
@@ -211,18 +217,37 @@ export function rawAlignedPane(
    *  of the text is made again once the parser has read more. */
   let outlined: { doc: EditorState["doc"]; tree: ReturnType<typeof syntaxTree> | null; outline: OutlineBlock[] } | null = null;
   return {
-    outline: () => {
+    lineAtTop: () => {
+      const editor = view();
+      if (!editor) return;
+      const top = pane.getBoundingClientRect().top - editor.documentTop;
+      const line = editor.lineBlockAtHeight(top + 0.5);
+      const height = rowHeight(editor, line);
+      return { at: line.from, fraction: Math.max(0, (top - (line.bottom - height)) / height) };
+    },
+    rowOf: (at) => {
+      const editor = view();
+      if (!editor) return;
+      const line = editor.lineBlockAt(at);
+      return { at: line.from, height: rowHeight(editor, line) };
+    },
+    reveal: (at) => {
+      // Unlike lineBlockAt, this finishes the pending measurement at the new
+      // width. Scrolling first can leave the line at the top undrawn.
+      view()?.coordsAtPos(at);
+    },
+    outline: (whole) => {
       const editor = view();
       if (!editor) return null;
       const { state } = editor;
       const tree = syntaxTree(state);
-      if (outlined?.doc !== state.doc || (outlined.tree !== null && outlined.tree !== tree)) {
-        const { outline, complete } = sourceOutline(state);
+      if (outlined?.doc !== state.doc || (outlined.tree !== null && (whole || outlined.tree !== tree))) {
+        const { outline, complete } = sourceOutline(state, whole ? Infinity : PARSE_TIMEOUT_MS);
         outlined = { doc: state.doc, tree: complete ? null : tree, outline };
       }
       return outlined.outline;
     },
-    measure: (blocks) => {
+    measure: (blocks, visibleLines) => {
       const editor = view();
       if (!editor || pane.clientHeight === 0) return null;
       const set = editor.state.field(spacers);
@@ -236,7 +261,18 @@ export function rawAlignedPane(
       const above = spaceAbove(set, blocks.map((block) => block.at));
       const middle = editor.defaultLineHeight / 2;
       // Space goes in right above the line.
-      const starts = blocks.map((block, index) => top + editor.lineBlockAt(block.at).top - above[index]);
+      const starts = blocks.map((block, index) => {
+        const row = editor.lineBlockAt(block.at);
+        if (visibleLines && row.from < block.at) return top + row.bottom - above[index];
+        if (visibleLines && !set.size && block.at >= editor.viewport.from && block.at <= editor.viewport.to) {
+          // A large change of width can leave the line height estimates out
+          // of step with lines already drawn on screen.
+          const { node } = editor.domAtPos(block.at);
+          const line = (node instanceof Element ? node : node.parentElement)?.closest(".cm-line");
+          if (line) return line.getBoundingClientRect().top - origin;
+        }
+        return top + row.top - above[index];
+      });
       const tops = blocks.map((block, index) => starts[index] + (block.text ? middle : 0));
       const doc = editor.state.doc;
       // The content's own bottom padding, without the space after the end.

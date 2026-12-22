@@ -6,7 +6,7 @@
 import { EditorView, basicSetup } from "codemirror";
 import { isolateHistory } from "@codemirror/commands";
 import { ChangeSet, Compartment, EditorSelection, EditorState, type Extension, type Text } from "@codemirror/state";
-import { syntaxHighlighting, syntaxTree } from "@codemirror/language";
+import { foldedRanges, syntaxHighlighting, syntaxTree } from "@codemirror/language";
 import {
   SearchQuery,
   findNext as findNextMatch,
@@ -30,7 +30,7 @@ import type { AlignedPane } from "../splitAlign";
 import { sourceCodeSpellcheck } from "./spellcheck";
 import { sourceSpelling } from "./liveSpelling";
 import type { FindCounts, FindOptions } from "../wysiwyg/findEngine";
-import { codeMirrorSpan, revealSpan } from "../wysiwyg/findReveal";
+import { codeMirrorSpan, lineAtTop, nextMatch, revealSpan, whereCodeMirrorShows } from "../wysiwyg/findReveal";
 import type { DropTarget, SourceEdit } from "../wysiwyg/fileDrop";
 
 /** How long edits and caret moves must pause before the find card recounts.
@@ -623,8 +623,15 @@ export class RawEditor {
    * Drive CodeMirror's search state from the application's find card. When no
    * match is selected, select the first one, unless `selectFirst` is false.
    * With `selectFirst`, the selected match is then scrolled clear of the card.
+   * With `inPlace`, nothing scrolls. The first match that is not above the
+   * screen is selected if it shows. Otherwise the caret goes before it, so Next
+   * goes to it and a keystroke does not replace it unseen.
    */
-  searchText(query: string, opts: FindOptions, replacement = "", selectFirst = true): FindCounts {
+  searchText(
+    query: string,
+    opts: FindOptions,
+    { replacement = "", selectFirst = true, inPlace = false }: { replacement?: string; selectFirst?: boolean; inPlace?: boolean } = {},
+  ): FindCounts {
     const view = this.view;
     if (!view) return { current: 0, total: 0 };
     const searchQuery = new SearchQuery({
@@ -636,9 +643,8 @@ export class RawEditor {
       test: outsideImageData,
     });
     view.dispatch({ effects: setSearchQuery.of(searchQuery) });
-    if (!query || !searchQuery.valid) return { current: 0, total: 0 };
-
-    const matches = this.matches(searchQuery);
+    const matches = query && searchQuery.valid ? this.matches(searchQuery) : [];
+    if (inPlace) return this.selectInPlace(view, matches);
     if (!matches.length) return { current: 0, total: 0 };
     const selection = view.state.selection.main;
     let current = matches.findIndex(
@@ -655,6 +661,30 @@ export class RawEditor {
     }
     if (selectFirst) this.revealSelection();
     return { current: current + 1, total: matches.length };
+  }
+
+  private selectInPlace(view: EditorView, matches: readonly Match[]): FindCounts {
+    /** Where the fold that hides `match` starts, if one does. The caret must
+     *  not go inside it, as CodeMirror would open it. */
+    const foldAt = (match: Match): number | null => {
+      let at: number | null = null;
+      foldedRanges(view.state).between(match.from, match.to, (from, to) => {
+        if (from < match.to && to > match.from) at = Math.min(at ?? from, from);
+      });
+      return at;
+    };
+    const top = lineAtTop(view);
+    const next = nextMatch(matches, top, (match) => whereCodeMirrorShows(view, match.from, match.to));
+    const match = matches[next];
+    const fold = match ? foldAt(match) : null;
+    const shown = !!match && fold === null && whereCodeMirrorShows(view, match.from, match.to) === "shown";
+    // Without a match further down, Next wraps and Previous goes to the last
+    // one, which can be in the line at the top.
+    const last = matches.at(-1);
+    const passed = last && last.to > top ? foldAt(last) ?? last.to : top;
+    const caret = last ? fold ?? match?.from ?? passed : view.state.selection.main.head;
+    view.dispatch({ selection: shown ? { anchor: match.from, head: match.to } : { anchor: caret } });
+    return { current: shown ? next + 1 : 0, total: matches.length };
   }
 
   findNext(): FindCounts {
@@ -676,7 +706,7 @@ export class RawEditor {
    */
   replaceCurrent(replacement: string, query: string, opts: FindOptions): FindCounts {
     if (!this.view) return { current: 0, total: 0 };
-    if (!this.searchText(query, opts, replacement, false).total) return { current: 0, total: 0 };
+    if (!this.searchText(query, opts, { replacement, selectFirst: false }).total) return { current: 0, total: 0 };
     // CodeMirror replaces a selected match and advances, or only selects the
     // next match when the selection does not cover one.
     replaceNextMatch(this.view);
@@ -685,9 +715,9 @@ export class RawEditor {
 
   replaceAll(replacement: string, query: string, opts: FindOptions): FindCounts {
     if (!this.view) return { current: 0, total: 0 };
-    this.searchText(query, opts, replacement);
+    this.searchText(query, opts, { replacement });
     replaceAllMatches(this.view);
-    return this.searchText(query, opts, replacement);
+    return this.searchText(query, opts, { replacement });
   }
 
   clearSearch(): void {

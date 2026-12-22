@@ -370,12 +370,19 @@ export function naturalHeight(aligned: number, starts: readonly number[], height
 /** One pane of the split, as the alignment measures and spaces it. */
 export interface AlignedPane {
   /** The pane's blocks, or null while it has none to pair. */
-  outline(): readonly OutlineBlock[] | null;
+  outline(complete?: boolean): readonly OutlineBlock[] | null;
+  sourceStarts?(): number[] | null;
+  /** The line at the top edge and how far the edge is down it, from 0 to 1. */
+  lineAtTop?(): { at: number; fraction: number } | undefined;
+  /** The line that shows the text at `at`, and its height without the space
+   *  above it. In a folded section that is the section's heading. */
+  rowOf?(at: number): { at: number; height: number } | undefined;
+  reveal?(at: number): void;
   /** Where each of `blocks` lines up (`AnchorTops`), where space above it
    *  would go in (`starts`), and where the pane's content ends, without added
    *  space, in pixels from the top of the pane's scrolled content. Null while
    *  the pane cannot be measured, such as while it is hidden. */
-  measure(blocks: readonly MeasuredBlock[]): { tops: number[]; starts: number[]; end: number } | null;
+  measure(blocks: readonly MeasuredBlock[], visibleLines?: boolean): { tops: number[]; starts: number[]; end: number } | null;
   /** Put space above blocks and below the end. A pane that holds that space
    *  already changes nothing. Returns false when the pane cannot change now,
    *  such as during an input method composition. */
@@ -406,6 +413,7 @@ interface Applied {
  * and scrolls the other pane to the same position.
  */
 export class SplitAlignment {
+  heldSide: "doc" | "source" | null = null;
   private doc: AlignedPane | null = null;
   private source: AlignedPane | null = null;
   private docEl: HTMLElement | null = null;
@@ -431,6 +439,16 @@ export class SplitAlignment {
   /** Whether the alignment holds these pane elements now. */
   isConnectedTo(docEl: HTMLElement, sourceEl: HTMLElement): boolean {
     return this.docEl === docEl && this.sourceEl === sourceEl;
+  }
+
+  withoutSpace(side: "doc" | "source", top: number): { natural: number; above: number } {
+    const space = this.applied?.[side];
+    return space ? naturalPlace(top, space.starts, space.heights) : { natural: top, above: 0 };
+  }
+
+  withSpace(side: "doc" | "source", top: number, above: number): number {
+    const space = this.applied?.[side];
+    return space ? alignedHeight(top, space.starts, space.heights) - above : top;
   }
 
   /** Align `doc` in `docEl` with `source` in `sourceEl`. Idempotent for the
@@ -496,6 +514,8 @@ export class SplitAlignment {
 
   /** Align now. Pairs the blocks, measures them and puts the planned space in. */
   align(): void {
+    if (this.frame !== null) cancelAnimationFrame(this.frame);
+    this.frame = null;
     const { doc, source, docEl, sourceEl } = this;
     if (!doc || !source || !docEl || !sourceEl) return;
     const docBlocks = doc.outline();
@@ -542,24 +562,21 @@ export class SplitAlignment {
     // natural height under the old space, then where it is under the new.
     const reference = this.referencePane();
     const referenceEl = reference === "doc" ? docEl : sourceEl;
-    const before = this.applied?.[reference] ?? { starts: [], heights: [] };
-    const place = naturalPlace(referenceEl.scrollTop, before.starts, before.heights);
+    const place = this.withoutSpace(reference, referenceEl.scrollTop);
     // The document pane cannot change during a composition. It reports a
     // layout change once the composition ends, which aligns again.
     if (!doc.setSpacers(docSpacers, plan.docEnd)) return;
     source.setSpacers(sourceSpacers, plan.sourceEnd);
     this.applied = next;
-    const after = next[reference];
     // A view that starts in the space above a block keeps that block where it
     // was, at the same distance below the top.
-    const top = Math.max(0, alignedHeight(place.natural, after.starts, after.heights) - place.above);
+    const top = Math.max(0, this.withSpace(reference, place.natural, place.above));
     this.scrollTo(referenceEl, top);
     this.scrollTo(reference === "doc" ? sourceEl : docEl, top);
   }
 
-  /** The pane whose view stays in place, which is the one the user scrolls,
-   *  else the one with focus, else the document. */
   private referencePane(): "doc" | "source" {
+    if (this.heldSide) return this.heldSide;
     const scrolling = this.scrolling();
     if (scrolling && scrolling === this.sourceEl) return "source";
     if (scrolling && scrolling === this.docEl) return "doc";

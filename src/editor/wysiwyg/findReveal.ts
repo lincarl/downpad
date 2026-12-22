@@ -127,9 +127,13 @@ export function revealMatch(view: EditorView, range: MatchRange): void {
   beforeScroll.get(view)?.();
   showBlockAt(view, range.from);
   if (revealCodeBlockMatch(view, range)) return;
+  revealSpan(view.dom, matchSpan(view, range));
+}
+
+function matchSpan(view: EditorView, range: MatchRange): Span {
   const start = view.coordsAtPos(range.from, 1);
   const end = view.coordsAtPos(range.to, -1);
-  revealSpan(view.dom, spanBetween(start, end, () => textBox(view.domAtPos(range.from), view.domAtPos(range.to))));
+  return spanBetween(start, end, () => textBox(view.domAtPos(range.from), view.domAtPos(range.to)));
 }
 
 /** A box in viewport pixels, such as a match's. */
@@ -199,14 +203,9 @@ const pagesWithRoom = new Set<HTMLElement>();
 export function revealSpan(inside: Element, span: Span, { sideways = true } = {}): void {
   // Sideways first, as that can move the span under the card.
   const dx = sideways ? centerSideways(inside, span.left, span.right) : 0;
-  const page = pageOf(inside);
-  if (!page) return;
-  const top = page.getBoundingClientRect().top + page.clientTop;
-  const bottom = top + page.clientHeight;
-  // A span that shares columns with the card shows below it, unless a very
-  // short page leaves no room for it there.
-  const card = cardOver(span.left - dx, span.right - dx);
-  const start = card && bottom - card.bottom >= span.bottom - span.top ? Math.max(top, card.bottom) : top;
+  const room = roomFor(inside, span, dx);
+  if (!room) return;
+  const { page, top, start, bottom } = room;
   if (span.top >= start && span.bottom <= bottom) return;
   const from = page.scrollTop;
   const target = from + (span.top + span.bottom) / 2 - (start + bottom) / 2;
@@ -219,6 +218,108 @@ export function revealSpan(inside: Element, span: Span, { sideways = true } = {}
   makeRoom(page, start - top + CARD_GAP);
   const shift = inside.getBoundingClientRect().top - before;
   page.scrollTop += target - from - scrolled + shift;
+}
+
+/** The page around `inside`, and from where to where it can show `span`, once
+ *  that has moved left by `dx`, clear of the find card. */
+function roomFor(inside: Element, span: Span, dx = 0): { page: HTMLElement; top: number; start: number; bottom: number } | null {
+  const page = pageOf(inside);
+  if (!page) return null;
+  const top = page.getBoundingClientRect().top + page.clientTop;
+  const bottom = top + page.clientHeight;
+  // A span that shares columns with the card shows below it, unless a very
+  // short page leaves no room for it there.
+  const card = cardOver(span.left - dx, span.right - dx);
+  const start = card && bottom - card.bottom >= span.bottom - span.top ? Math.max(top, card.bottom) : top;
+  return { page, top, start, bottom };
+}
+
+/** Whether a match starts above the page's top edge, shows in full, or is
+ *  hidden further down, off to the side or under the find card. */
+export type Shown = "above" | "shown" | "hidden";
+
+export function whereShown(inside: Element, span: Span): Shown {
+  const room = roomFor(inside, span);
+  if (!room) return "hidden";
+  if (span.top < room.top - 1) return "above";
+  if (span.top < room.start - 1 || span.bottom > room.bottom + 1) return "hidden";
+  for (const { low, high } of sidewaysScrollers(inside)) {
+    if (span.left < low - 1 || span.right > high + 1) return "hidden";
+  }
+  return "shown";
+}
+
+/** `whereShown` for the text from `from` to `to` in a CodeMirror editor. */
+export function whereCodeMirrorShows(cm: CodeMirror, from: number, to: number): Shown {
+  // The page may have just scrolled here. With a measurement pending,
+  // coordsAtPos first draws the lines that show now.
+  cm.requestMeasure();
+  const span = codeMirrorSpan(cm, from, to);
+  if (!span) return from < cm.viewport.from ? "above" : "hidden";
+  return whereShown(cm.contentDOM, span);
+}
+
+/** `whereShown` for a match in the document. */
+export function whereMatchShows(view: EditorView, range: MatchRange): Shown {
+  const $from = view.state.doc.resolve(range.from);
+  if (!$from.parent.type.spec.code) return whereShown(view.dom, matchSpan(view, range));
+  const block = view.nodeDOM($from.before());
+  const from = range.from - $from.start();
+  const to = range.to - $from.start();
+  const cm = codeMirrorIn(block);
+  if (cm) return whereCodeMirrorShows(cm, from, to);
+  // The placeholder wraps long lines, which the editor drawn in its place does
+  // not, so a match that shows there can end up off to the side.
+  const box = block instanceof HTMLElement ? placeholderBox(block, from, to) : null;
+  return box && whereShown(view.dom, box) === "above" ? "above" : "hidden";
+}
+
+/** The position of what is at the page's top edge, as far down as blocks lie
+ *  below each other. That is a paragraph or a list item, a table's row, whose
+ *  cells lie side by side, or a line of a drawn code block. */
+export function blockAtTop(view: EditorView): number {
+  const top = pageTop(view.dom);
+  let parent = view.state.doc;
+  let start = 0;
+  for (;;) {
+    const starts: number[] = [];
+    parent.forEach((_node, offset) => starts.push(start + offset));
+    let low = 0;
+    let high = starts.length;
+    while (low < high) {
+      const mid = (low + high) >>> 1;
+      const block = view.nodeDOM(starts[mid]);
+      if (block instanceof HTMLElement && block.getBoundingClientRect().bottom <= top) low = mid + 1;
+      else high = mid;
+    }
+    if (low === starts.length) return start + parent.content.size;
+    const at = starts[low];
+    const node = parent.child(low);
+    const cm = node.type.spec.code ? codeMirrorIn(view.nodeDOM(at)) : null;
+    if (cm) return at + 1 + lineAtTop(cm);
+    if (node.isTextblock || node.childCount === 0 || node.type.spec.tableRole === "row") return at;
+    parent = node;
+    start = at + 1;
+  }
+}
+
+/** The start of the line at the page's top edge. */
+export function lineAtTop(cm: CodeMirror): number {
+  cm.requestMeasure();
+  return cm.lineBlockAtHeight(pageTop(cm.contentDOM) - cm.documentTop).from;
+}
+
+function pageTop(inside: Element): number {
+  const page = pageOf(inside);
+  return page ? page.getBoundingClientRect().top + page.clientTop + 1 : 0;
+}
+
+/** The index in `matches` of the first from `from` on that is not above the
+ *  page's top edge, or their number when there is none. */
+export function nextMatch<T extends MatchRange>(matches: readonly T[], from: number, where: (match: T) => Shown): number {
+  let next = matches.findIndex((match) => match.to > from);
+  while (next >= 0 && next < matches.length && where(matches[next]) === "above") next += 1;
+  return next < 0 ? matches.length : next;
 }
 
 /** Give `page` at least `room` pixels above its first line. The pages' CSS
@@ -266,17 +367,23 @@ function cardOver(left: number, right: number): DOMRect | null {
  * far the span moved left.
  */
 function centerSideways(inside: Element, left: number, right: number): number {
+  const [scroller] = sidewaysScrollers(inside);
+  if (!scroller) return 0;
+  const { el, low, high } = scroller;
+  if (left >= low && right <= high) return 0;
+  const from = el.scrollLeft;
+  el.scrollLeft = from + (left + right) / 2 - (low + high) / 2;
+  return el.scrollLeft - from;
+}
+
+/** The ancestors of `inside` that scroll sideways, nearest first, and from
+ *  where to where each shows its content, without borders or scroll bars. */
+function* sidewaysScrollers(inside: Element): Generator<{ el: HTMLElement; low: number; high: number }> {
   for (let el = inside.parentElement; el; el = el.parentElement) {
     if (el.scrollWidth <= el.clientWidth || !/auto|scroll/.test(getComputedStyle(el).overflowX)) continue;
-    // The part of the element that shows its content, without borders or scroll bars.
     const low = el.getBoundingClientRect().left + el.clientLeft;
-    const high = low + el.clientWidth;
-    if (left >= low && right <= high) return 0;
-    const from = el.scrollLeft;
-    el.scrollLeft = from + (left + right) / 2 - (low + high) / 2;
-    return el.scrollLeft - from;
+    yield { el, low, high: low + el.clientWidth };
   }
-  return 0;
 }
 
 /** Scroll to a match inside a code block. False when `range` is not in one. */
@@ -308,14 +415,22 @@ function revealCodeBlockMatch(view: EditorView, range: MatchRange): boolean {
     return true;
   }
   awaitingEditor.set(view, block);
-  // Until its editor is drawn, the block shows the same text in a placeholder,
-  // which wraps long lines. Crepe draws the editor only once the block is on
-  // screen, so the page may also have to scroll sideways to it.
-  const text = block.querySelector(".milkdown-code-block-placeholder code")?.firstChild;
-  if (!(text instanceof Text)) return false;
-  const span = document.createRange();
-  span.setStart(text, from);
-  span.setEnd(text, to);
-  revealSpan(block, span.getBoundingClientRect());
+  // Crepe draws the editor only once the block is on screen, so the page may
+  // also have to scroll sideways to it.
+  const box = placeholderBox(block, from, to);
+  if (!box) return false;
+  revealSpan(block, box);
   return true;
+}
+
+/** The box of a code block's text from `from` to `to` while its editor is not
+ *  drawn. The block then shows the same text in a placeholder, which wraps
+ *  long lines. */
+function placeholderBox(block: HTMLElement, from: number, to: number): DOMRect | null {
+  const text = block.querySelector(".milkdown-code-block-placeholder code")?.firstChild;
+  if (!(text instanceof Text)) return null;
+  const range = document.createRange();
+  range.setStart(text, from);
+  range.setEnd(text, to);
+  return range.getBoundingClientRect();
 }

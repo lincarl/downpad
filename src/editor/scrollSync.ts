@@ -62,6 +62,9 @@ export class ScrollSync {
   private driver: HTMLElement | null = null;
   private releaseTimer: ReturnType<typeof setTimeout> | null = null;
   private suppressing = false;
+  /** The pane the app scrolled last without the other following
+   *  (`suppressNext`), until the user scrolls. */
+  private ahead: HTMLElement | null = null;
   private suppressTimer: ReturnType<typeof setTimeout> | null = null;
   /** Where the app scrolled a pane itself (`scrollQuietly`), whose scroll
    *  event is then not taken for the user's. */
@@ -109,6 +112,11 @@ export class ScrollSync {
     return this.driver;
   }
 
+  /** Whether find has scrolled `el` and the other pane shows another place. */
+  isAhead(el: HTMLElement): boolean {
+    return this.ahead === el;
+  }
+
   /** Stop syncing and release everything. Safe to call when not connected. */
   disconnect(): void {
     this.a?.removeEventListener("scroll", this.onScroll);
@@ -117,6 +125,7 @@ export class ScrollSync {
     this.b = null;
     this.driver = null;
     this.suppressing = false;
+    this.ahead = null;
     this.expected.clear();
     if (this.releaseTimer != null) {
       clearTimeout(this.releaseTimer);
@@ -131,8 +140,11 @@ export class ScrollSync {
   private onScroll = (e: Event): void => {
     // A scroll the app started, such as find moving to a match, is not a user
     // gesture, so it does not drive the other pane.
-    if (this.suppressing) return;
     const src = e.currentTarget as HTMLElement;
+    if (this.suppressing) {
+      this.ahead = src;
+      return;
+    }
     const expected = this.expected.get(src);
     if (expected !== undefined) {
       this.expected.delete(src);
@@ -144,6 +156,7 @@ export class ScrollSync {
     const dst = src === this.a ? this.b : this.a;
     if (!dst) return;
     this.driver = src;
+    this.ahead = null;
     if (this.releaseTimer != null) clearTimeout(this.releaseTimer);
     this.releaseTimer = setTimeout(() => {
       this.driver = null;

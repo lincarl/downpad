@@ -2647,6 +2647,258 @@ test("the Split view lines the Markdown up with the document row for row", async
   await expect.poll(misalignment).toBeLessThanOrEqual(1);
 });
 
+test("switching between Document, Split and Text keeps the same passage at the top", async () => {
+  const file = path.join(directory, "field-notes.md");
+  const sections = Array.from({ length: 10 }, (_, index) => [
+    `## Station ${index + 1}`,
+    "The path follows the river through the woods. ".repeat(8).trim(),
+    "- Check the water level\n- Record the temperature",
+    "| Time | Depth |\n| --- | --- |\n| Noon | 2 m |",
+  ].join("\n\n"));
+  await writeFile(file, ["---\ntitle: Field notes\n---", "# Field notes", "![Map](map.png)", "```js\nconst depth = 2;\n```", ...sections].join("\n\n") + "\n");
+  await writeFile(path.join(directory, "map.png"), onePixelPng);
+  await launch(file);
+  await app!.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]!.setContentSize(1100, 760));
+  const area = page.locator(".editor-area");
+  const doc = page.locator(".editor-pane-wysiwyg:not([hidden])");
+  const raw = page.locator(".editor-pane-raw:not([hidden])");
+  type View = "Document" | "Split" | "Text";
+  const show = async (name: View) => {
+    await page.getByRole("radio", { name, exact: true }).click();
+    await expect(doc).toHaveCount(name === "Text" ? 0 : 1);
+    await expect(raw).toHaveCount(name === "Document" ? 0 : 1);
+    if (name === "Split") await expect(doc).toHaveClass(/md-row-aligned/);
+    await page.evaluate(async () => {
+      for (let frame = 0; frame < 5; frame++) await new Promise(requestAnimationFrame);
+    });
+  };
+  const station = (view: View, n: number) => view === "Text"
+    ? raw.locator(".cm-line", { hasText: new RegExp(`^## Station ${n}$`) })
+    : doc.locator("h2", { hasText: new RegExp(`^Station ${n}$`) });
+  const offset = (line: Locator) => line.evaluate((el) =>
+    Math.round(el.getBoundingClientRect().top - el.closest(".editor-area")!.getBoundingClientRect().top));
+  let from: View = "Document";
+  for (const [to, n] of [["Split", 2], ["Text", 3], ["Document", 2], ["Text", 3], ["Split", 2], ["Document", 3]] as const) {
+    const line = station(from, n);
+    await line.evaluate((el) => el.scrollIntoView({ block: "start" }));
+    await expect.poll(async () => Math.abs(await offset(line))).toBeLessThanOrEqual(2);
+    await show(to);
+    for (const view of to === "Split" ? ["Document", "Text"] as const : [to]) {
+      expect.soft(Math.abs(await offset(station(view, n))), `${from} to ${to}, ${view} pane`).toBeLessThanOrEqual(22);
+    }
+    from = to;
+  }
+
+  await page.keyboard.press("Control+h");
+  const find = page.getByRole("textbox", { name: "Find in document" });
+  await expect(find).toHaveValue("");
+  await area.evaluate((el) => { el.scrollTop = el.scrollHeight - el.clientHeight - 37; });
+  const last = station("Document", 10);
+  const before = await offset(last);
+  for (let round = 0; round < 2; round++) {
+    await show("Text");
+    await show("Document");
+    expect(Math.abs(await offset(last) - before)).toBeLessThanOrEqual(2);
+  }
+
+  await find.fill("Station");
+  const count = page.locator(".find-count");
+  await expect(count).toHaveText("1 of 10");
+  // Find scrolls to its match once more in its next frame, here and below.
+  await twoFrames();
+  await station("Document", 5).evaluate((el) => el.scrollIntoView({ block: "start" }));
+  for (const view of ["Split", "Text", "Document"] as const) {
+    await show(view);
+    await expect(count).toHaveText("5 of 10");
+    expect(Math.abs(await offset(station(view, 5))), view).toBeLessThanOrEqual(2);
+  }
+  await page.getByRole("button", { name: "Next match" }).click();
+  await expect(count).toHaveText("6 of 10");
+  await page.getByRole("button", { name: "Previous match" }).click();
+  await expect(count).toHaveText("5 of 10");
+  await find.fill("Field notes");
+  await expect(count).toHaveText("1 of 2");
+  await twoFrames();
+  await station("Document", 5).evaluate((el) => el.scrollIntoView({ block: "start" }));
+  for (const view of ["Text", "Document"] as const) {
+    await show(view);
+    await expect(count).toHaveText("0 of 2");
+    expect(Math.abs(await offset(station(view, 5)))).toBeLessThanOrEqual(2);
+  }
+  await page.getByRole("button", { name: "Previous match" }).click();
+  await expect(count).toHaveText("2 of 2");
+
+  // Find scrolls only the document pane of the split.
+  await show("Split");
+  await find.fill("Station 9");
+  await expect(count).toHaveText("1 of 1");
+  await expect(station("Document", 9)).toBeInViewport();
+  await show("Text");
+  await expect(count).toHaveText("1 of 1");
+  await expect(station("Text", 9)).toBeInViewport();
+
+  // A key typed after the switch replaces no match that is off screen.
+  await find.fill("Field notes");
+  await expect(count).toHaveText(/of 2$/);
+  await twoFrames();
+  await station("Text", 5).or(raw.locator(".cm-line").last()).first().evaluate((el) => el.scrollIntoView({ block: "start" }));
+  await show("Document");
+  await expect(count).toHaveText("0 of 2");
+  await page.keyboard.type("x");
+  await expect(count).toHaveText("0 of 2");
+});
+
+test("switching from Text keeps a title, link definition or folded heading at the top", async () => {
+  const file = path.join(directory, "route.md");
+  const links = Array.from({ length: 40 }, (_, i) => `[stop${i}]: https://example.com/${i}`).join("\n");
+  const intro = "Heading before references with a short introduction to this list of sources.";
+  const wide = "measure the water ".repeat(60).trim();
+  const notes = Array.from({ length: 40 }, (_, i) => `[note${i}]: https://example.com/note/${i}`).join("\n");
+  await writeFile(file, ["# Outbound", intro, links, "Last stop.", "# Return", wide, notes, "More stops.\n\n".repeat(40)].join("\n\n"));
+  await launch(file);
+  const resize = (width: number) => app!.evaluate(({ BrowserWindow }, w) => BrowserWindow.getAllWindows()[0]!.setContentSize(w, 760), width);
+  await resize(1200);
+  const raw = page.locator(".editor-pane-raw:not([hidden])");
+  const show = async (name: "Text" | "Split" | "Document") => {
+    await page.getByRole("radio", { name, exact: true }).click();
+    await expect(raw).toHaveCount(name === "Document" ? 0 : 1);
+    if (name === "Split") await expect(page.locator(".editor-pane-wysiwyg")).toHaveClass(/md-row-aligned/);
+    await twoFrames();
+  };
+  const atTop = async (line: Locator) => {
+    const offset = await line.evaluate((el) => el.getBoundingClientRect().top - el.closest(".editor-area")!.getBoundingClientRect().top);
+    expect.soft(Math.abs(offset), await line.innerText()).toBeLessThanOrEqual(2);
+  };
+  // The wheel event tells the app that the reader scrolls, not an editor.
+  const scrollTo = async (line: Locator) => {
+    await line.dispatchEvent("wheel");
+    await line.evaluate((el) => el.scrollIntoView({ block: "start" }));
+    await twoFrames();
+  };
+  const switchAt = async (line: Locator, view: "Document" | "Split") => {
+    await scrollTo(line);
+    await show(view);
+    await atTop(view === "Document" ? page.locator(heading).first() : line);
+  };
+  await show("Text");
+  const title = raw.locator(".cm-line").first();
+  await switchAt(title, "Document");
+
+  await show("Text");
+  const link = raw.locator(".cm-line", { hasText: "[stop20]" });
+  await switchAt(link, "Split");
+  const later = raw.locator(".cm-line", { hasText: "[stop30]" });
+  await scrollTo(later);
+  await show("Text");
+  await atTop(later);
+  await switchAt(link, "Split");
+  await resize(940);
+  await expect.poll(() => page.evaluate(() => window.innerWidth)).toBe(940);
+  await twoFrames();
+  await atTop(link);
+
+  // Halfway down a line that takes fewer rows in the wider pane.
+  const long = raw.locator(".cm-line", { hasText: "measure the water" });
+  const passed = () => long.evaluate((el) => {
+    const { top, height } = el.getBoundingClientRect();
+    return (el.closest(".editor-area")!.getBoundingClientRect().top - top) / height;
+  });
+  await scrollTo(long);
+  await long.evaluate((el) => { el.closest(".editor-pane")!.scrollTop += el.getBoundingClientRect().height / 2; });
+  await twoFrames();
+  expect(await passed()).toBeCloseTo(0.5, 1);
+  await show("Text");
+  expect(await passed()).toBeCloseTo(0.5, 1);
+  await raw.evaluate((el) => { el.scrollTop = 0; });
+  await raw.locator('.cm-foldGutter span[title="Fold line"]').first().click();
+  await expect(raw.locator(".cm-foldPlaceholder")).toBeVisible();
+  await switchAt(title, "Document");
+  await scrollTo(page.locator(".editor-pane-wysiwyg p", { hasText: "Last stop." }));
+  await show("Text");
+  await atTop(title);
+
+  // A match in the folded section is not on screen, so it stays unselected.
+  await show("Document");
+  await page.keyboard.press("Control+h");
+  await page.getByRole("textbox", { name: "Find in document" }).fill("short introduction");
+  await expect(page.locator(".find-count")).toHaveText("1 of 1");
+  await show("Text");
+  await expect(page.locator(".find-count")).toHaveText("0 of 1");
+  await expect(raw.locator(".cm-foldPlaceholder")).toBeVisible();
+  await page.getByRole("button", { name: "Next match" }).click();
+  await expect(raw.locator(".md-find-current")).toBeInViewport();
+});
+
+test("find goes on from the page after a view switch, in the middle of a code block, a table row and a long paragraph", async () => {
+  const file = path.join(directory, "survey.md");
+  const code = Array.from({ length: 90 }, (_, i) => `step(${i});${i === 5 || i === 60 ? " // gauge" : ""}`).join("\n");
+  const wrapped = `${"measured by hand ".repeat(30)}gauge`;
+  await writeFile(file, ["# Survey", "Before.\n\n".repeat(60), "```js\n" + code + "\n```", `| Left | Right |\n| --- | --- |\n| ${wrapped} | gauge |`, "Then the gauge again.\n\n".repeat(3), `The last gauge. ${"Then plain words. ".repeat(250)}`, "The end.\n\n".repeat(60)].join("\n\n"));
+  await launch(file);
+  const raw = page.locator(".editor-pane-raw:not([hidden])");
+  const count = page.locator(".find-count");
+  const show = async (name: "Text" | "Document") => {
+    await page.getByRole("radio", { name, exact: true }).click();
+    await expect(raw).toHaveCount(name === "Document" ? 0 : 1);
+    await twoFrames();
+  };
+  await show("Text");
+  await page.keyboard.press("Control+h");
+  await page.getByRole("textbox", { name: "Find in document" }).fill("gauge");
+  await expect(count).toHaveText("1 of 8");
+  await page.getByRole("button", { name: "Next match" }).click();
+  await expect(count).toHaveText("2 of 8");
+  // Find scrolls to its match once more in its next frame, here and below.
+  await twoFrames();
+  await raw.locator(".cm-line", { hasText: "step(52);" }).evaluate((el) => el.scrollIntoView({ block: "start" }));
+  await twoFrames();
+  // The code block's editor is not drawn yet, so no match counts as shown.
+  await show("Document");
+  await expect(count).toHaveText("0 of 8");
+  await page.getByRole("button", { name: "Next match" }).click();
+  await expect(count).toHaveText("2 of 8");
+  await twoFrames();
+
+  const row = page.locator(".editor-pane-wysiwyg td", { hasText: "measured by hand" });
+  await row.evaluate((el) => {
+    el.scrollIntoView({ block: "start" });
+    el.closest(".editor-area")!.scrollTop += 60;
+  });
+  await twoFrames();
+  await show("Text");
+  await show("Document");
+  await expect(count).toHaveText("3 of 8");
+
+  await page.locator(".editor-pane-wysiwyg p", { hasText: "The last gauge." }).evaluate((el) => {
+    el.scrollIntoView({ block: "start" });
+    el.closest(".editor-area")!.scrollTop += el.getBoundingClientRect().height / 2;
+  });
+  await twoFrames();
+  await show("Text");
+  await expect(count).toHaveText("0 of 8");
+  await page.getByRole("button", { name: "Previous match" }).click();
+  await expect(count).toHaveText("8 of 8");
+});
+
+test("returning to the Text view far down a long document shows the paragraph the Document view had at the top", async () => {
+  const file = path.join(directory, "stops.md");
+  await writeFile(file, "---\ntitle: Stops\n---\n\n# Stops\n\n" + Array.from({ length: 258 }, (_, i) => `Stop ${i} here.\n\n`).join(""));
+  await launch(file);
+  await app!.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]!.setContentSize(1200, 800));
+  const text = page.getByRole("radio", { name: "Text", exact: true });
+  await text.click();
+  await expect(page.locator(".editor-pane-raw .cm-line").first()).toBeInViewport();
+  await page.getByRole("radio", { name: "Document", exact: true }).click();
+  const paragraph = page.locator(".editor-pane-wysiwyg:not([hidden]) p", { hasText: "Stop 121 " });
+  await paragraph.evaluate((el) => el.scrollIntoView({ block: "start" }));
+  await twoFrames();
+  await text.click();
+  const line = page.locator(".editor-pane-raw .cm-line", { hasText: "Stop 121 " });
+  // CodeMirror measures the lines around the new place over a few frames.
+  for (let i = 0; i < 5; i++) await twoFrames();
+  expect(Math.abs(await line.evaluate((el) => el.getBoundingClientRect().top - el.closest(".editor-area")!.getBoundingClientRect().top))).toBeLessThanOrEqual(2);
+});
+
 test("the aligned Split view keeps its place after a switch to another tab and back", async () => {
   const file = path.join(directory, "aligned-tabs.md");
   // Link reference definitions show only in the Markdown, so the document

@@ -14,7 +14,7 @@ import { Decoration, DecorationSet } from "@milkdown/kit/prose/view";
 import type { EditorView } from "@milkdown/kit/prose/view";
 import type { EditorState } from "@milkdown/kit/prose/state";
 import type { Node as ProseNode } from "@milkdown/kit/prose/model";
-import { codeBlockMatchesView, revealMatch } from "./findReveal";
+import { blockAtTop, codeBlockMatchesView, nextMatch, revealMatch, whereMatchShows } from "./findReveal";
 import { replaceText } from "./autolinkReplace";
 
 export interface FindOptions {
@@ -214,6 +214,25 @@ function scrollToCurrent(view: EditorView, s: FindPluginState): void {
 export function runSearch(view: EditorView, query: string, opts: FindOptions, select = true): FindCounts {
   view.dispatch(view.state.tr.setMeta(findKey, { type: "search", query, opts }));
   return selectMatch(view, select ? 0 : -1);
+}
+
+/** Search without scrolling. The first match that is not above the screen
+ *  becomes current if it shows. One that does not show is not selected, as the
+ *  next keystroke would replace it unseen. Returns its index, which is the
+ *  number of matches when there is none. */
+export function searchInPlace(view: EditorView, query: string, opts: FindOptions): { next: number; shown: boolean } {
+  view.dispatch(view.state.tr.setMeta(findKey, { type: "search", query, opts }));
+  const ranges = findKey.getState(view.state)?.ranges ?? [];
+  const next = nextMatch(ranges, blockAtTop(view), (range) => whereMatchShows(view, range));
+  const range = ranges[next];
+  const shown = !!range && whereMatchShows(view, range) === "shown";
+  if (shown) {
+    const { tr, doc } = view.state;
+    view.dispatch(tr.setMeta(findKey, { type: "current", current: next }).setSelection(TextSelection.create(doc, range.from, range.to)));
+  } else {
+    selectMatch(view, -1);
+  }
+  return { next, shown };
 }
 
 /** Make match `index` current, select it and scroll to it. -1 leaves no match

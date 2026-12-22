@@ -36,6 +36,7 @@ import type { DropTarget } from "./wysiwyg/fileDrop";
 import { RawEditor } from "./raw/RawEditor";
 import { ScrollSync } from "./scrollSync";
 import { SplitAlignment } from "./splitAlign";
+import { ViewPlace } from "./viewPlace";
 import { applySpellcheck } from "./wysiwyg/spellcheck";
 import { managedSpellingAvailable } from "./spelling";
 import type { WysiwygContext } from "./wysiwyg/context";
@@ -213,6 +214,7 @@ export class EditorHost implements FindController {
     (el, top) => this.scrollSync.scrollQuietly(el, top),
     () => this.scrollSync.driving(),
   );
+  private readonly viewPlace = new ViewPlace(this.splitAlignment, this.scrollSync);
   /** Fraction of the host width given to the document (left) pane in split view. */
   private leftRatio = 0.5;
   private dragCleanup: (() => void) | null = null;
@@ -248,6 +250,7 @@ export class EditorHost implements FindController {
   constructor(
     private readonly root: HTMLElement,
     private readonly store: Store,
+    private readonly onLayout?: (layout: EditorLayout) => void,
   ) {
     // Captured on the whole window, so typing in the find card counts too.
     const onKey = (): void => {
@@ -682,15 +685,19 @@ export class EditorHost implements FindController {
   // ── FindController (§5.13): the find card routes to the visible document
   // editor, using ProseMirror in Document/Split and CM in Markdown. ──
 
-  search(query: string, opts: FindOptions): FindCounts {
+  search(query: string, opts: FindOptions, mode?: "keepPlace"): FindCounts {
     if (this.disposed) return NO_MATCHES;
-    this.suppressMirrorScroll();
-    return this.layout === "markdown"
-      ? this.activeRaw()?.searchText(query, opts) ?? NO_MATCHES
-      : this.activeWysiwyg()?.search(query, opts) ?? NO_MATCHES;
+    const inPlace = mode === "keepPlace" && this.viewPlace.holds;
+    if (!inPlace) this.suppressMirrorScroll();
+    const counts = this.layout === "markdown"
+      ? this.activeRaw()?.searchText(query, opts, { inPlace }) ?? NO_MATCHES
+      : this.activeWysiwyg()?.search(query, opts, inPlace) ?? NO_MATCHES;
+    if (counts.total && !inPlace) this.viewPlace.forget();
+    return counts;
   }
   next(): FindCounts {
     if (this.disposed) return NO_MATCHES;
+    this.viewPlace.forget();
     this.suppressMirrorScroll();
     return this.layout === "markdown"
       ? this.activeRaw()?.findNext() ?? NO_MATCHES
@@ -698,6 +705,7 @@ export class EditorHost implements FindController {
   }
   prev(): FindCounts {
     if (this.disposed) return NO_MATCHES;
+    this.viewPlace.forget();
     this.suppressMirrorScroll();
     return this.layout === "markdown"
       ? this.activeRaw()?.findPrev() ?? NO_MATCHES
@@ -705,6 +713,7 @@ export class EditorHost implements FindController {
   }
   replaceCurrent(replacement: string, query: string, opts: FindOptions): FindCounts {
     if (this.disposed) return NO_MATCHES;
+    this.viewPlace.forget();
     this.suppressMirrorScroll();
     return this.layout === "markdown"
       ? this.activeRaw()?.replaceCurrent(replacement, query, opts) ?? NO_MATCHES
@@ -712,6 +721,7 @@ export class EditorHost implements FindController {
   }
   replaceAll(replacement: string, query: string, opts: FindOptions): FindCounts {
     if (this.disposed) return NO_MATCHES;
+    this.viewPlace.forget();
     this.suppressMirrorScroll();
     return this.layout === "markdown"
       ? this.activeRaw()?.replaceAll(replacement, query, opts) ?? NO_MATCHES
@@ -1099,6 +1109,7 @@ export class EditorHost implements FindController {
   }
 
   private bumpRev(tabId: string, author?: Pane): void {
+    if (tabId === this.activeTabId) this.viewPlace.forget();
     const next = this.revOf(tabId) + 1;
     this.rev.set(tabId, next);
     if (author) author.syncedRev = next; // the authoring pane stays in sync
@@ -1168,6 +1179,20 @@ export class EditorHost implements FindController {
     // pane was built.
     rawPane?.raw?.setLanguage(this.languageOf(id));
 
+    let restore: (() => void) | undefined;
+    if (id === this.activeTabId && this.layout !== layout && !sourceOnly && !rebuild && !replaced) {
+      const area = this.root.closest<HTMLElement>(".editor-area");
+      const documentPane = this.panes.get(paneKey(id, "wysiwyg"));
+      const sourcePane = this.panes.get(paneKey(id, "raw"));
+      const doc = documentPane?.wysiwyg?.alignedPane();
+      const source = sourcePane?.raw?.alignedPane();
+      if (area && doc && source && documentPane && sourcePane) {
+        restore = this.viewPlace.change(area, { el: documentPane.el, blocks: doc }, { el: sourcePane.el, blocks: source }, this.layout, layout);
+      }
+    } else {
+      this.viewPlace.forget();
+    }
+
     // The split's row alignment takes its space out of panes that leave the
     // split while they still show, so each keeps the content in view.
     if (layout !== "split" || !wysiwygPane || !rawPane || !this.splitAlignment.isConnectedTo(wysiwygPane.el, rawPane.el)) {
@@ -1179,6 +1204,7 @@ export class EditorHost implements FindController {
       pane.el.hidden = hidden;
     }
 
+    if (this.activeTabId === null || this.layout !== layout) this.onLayout?.(layout);
     this.activeTabId = id;
     this.layout = layout;
     // The "active" pane (find / print / focus target) is the document when it's
@@ -1195,6 +1221,7 @@ export class EditorHost implements FindController {
     // Keep the two visible panes' scroll positions in sync (§5.3); rewires to the
     // current pair on every reveal, and disconnects whenever it isn't the split.
     this.syncScroll(wysiwygPane, rawPane);
+    restore?.();
     record();
     // A file dropped on this document while it was behind goes in now.
     this.wake();
@@ -1220,6 +1247,7 @@ export class EditorHost implements FindController {
   /** Stop the split's scroll sync and row alignment, and take the
    *  alignment's space out of the panes. */
   private disconnectSplit(): void {
+    this.viewPlace.forget();
     // The alignment scrolls the panes as it takes its space out, which the
     // scroll sync should not mirror, so it stops first.
     this.splitAlignment.disconnect();

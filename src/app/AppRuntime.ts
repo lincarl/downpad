@@ -565,7 +565,7 @@ export class AppRuntime {
       const searching = this.findBar.isOpen();
       if (searching) this.editorHost.clear();
       await change();
-      if (searching) this.findBar.refresh();
+      if (searching) this.findBar.refresh("keepPlace");
     } finally {
       this.switchingView = false;
     }
