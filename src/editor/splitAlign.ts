@@ -372,6 +372,7 @@ export interface AlignedPane {
   /** The pane's blocks, or null while it has none to pair. */
   outline(complete?: boolean): readonly OutlineBlock[] | null;
   sourceStarts?(): number[] | null;
+  lineAtTop?(): { at: number; offset: number } | undefined;
   reveal?(at: number): void;
   /** Where each of `blocks` lines up (`AnchorTops`), where space above it
    *  would go in (`starts`), and where the pane's content ends, without added
@@ -408,6 +409,7 @@ interface Applied {
  * and scrolls the other pane to the same position.
  */
 export class SplitAlignment {
+  heldSide: "doc" | "source" | null = null;
   private doc: AlignedPane | null = null;
   private source: AlignedPane | null = null;
   private docEl: HTMLElement | null = null;
@@ -569,9 +571,8 @@ export class SplitAlignment {
     this.scrollTo(reference === "doc" ? sourceEl : docEl, top);
   }
 
-  /** The pane whose view stays in place, which is the one the user scrolls,
-   *  else the one with focus, else the document. */
   private referencePane(): "doc" | "source" {
+    if (this.heldSide) return this.heldSide;
     const scrolling = this.scrolling();
     if (scrolling && scrolling === this.sourceEl) return "source";
     if (scrolling && scrolling === this.docEl) return "doc";

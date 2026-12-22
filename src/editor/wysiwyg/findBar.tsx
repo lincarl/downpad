@@ -19,7 +19,7 @@ import { cn } from "@/lib/utils";
 import { disposeReactRoot } from "@/app/disposeReactRoot";
 
 export interface FindController {
-  search(query: string, opts: FindOptions): FindCounts;
+  search(query: string, opts: FindOptions, mode?: "keepPlace"): FindCounts;
   next(): FindCounts;
   prev(): FindCounts;
   replaceCurrent(replacement: string, query: string, opts: FindOptions): FindCounts;
@@ -33,7 +33,7 @@ export interface FindController {
 interface FindBarHandle {
   show(mode: "find" | "replace"): void;
   close(): void;
-  refresh(): void;
+  refresh(mode?: "keepPlace"): void;
   syncCounts(): void;
   next(): void;
   prev(): void;
@@ -98,8 +98,8 @@ export class FindBar {
   }
 
   /** Search again in the editor that is now visible, keeping the card open. */
-  refresh(): void {
-    this.handle?.refresh();
+  refresh(mode?: "keepPlace"): void {
+    this.handle?.refresh(mode);
   }
 
   /** Show the count after an edit changed the matches. Does nothing while the
@@ -184,10 +184,10 @@ const FindBarView = forwardRef<
       if (query) runSearch();
     },
     close: () => flushSync(close),
-    refresh() {
+    refresh(mode) {
       controller.clear();
       setCounts({ current: 0, total: 0 });
-      if (open && query) runSearch();
+      if (open && query) apply(controller.search(query, options, mode));
     },
     syncCounts() {
       if (open && query) apply(controller.counts());

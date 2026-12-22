@@ -619,12 +619,11 @@ export class RawEditor {
     });
   }
 
-  /**
-   * Drive CodeMirror's search state from the application's find card. When no
-   * match is selected, select the first one, unless `selectFirst` is false.
-   * With `selectFirst`, the selected match is then scrolled clear of the card.
-   */
-  searchText(query: string, opts: FindOptions, replacement = "", selectFirst = true): FindCounts {
+  searchText(
+    query: string,
+    opts: FindOptions,
+    { replacement = "", selectFirst = true, from }: { replacement?: string; selectFirst?: boolean; from?: number } = {},
+  ): FindCounts {
     const view = this.view;
     if (!view) return { current: 0, total: 0 };
     const searchQuery = new SearchQuery({
@@ -640,6 +639,13 @@ export class RawEditor {
 
     const matches = this.matches(searchQuery);
     if (!matches.length) return { current: 0, total: 0 };
+    if (from !== undefined) {
+      const after = matches.findIndex((match) => match.from >= from);
+      const current = after >= 0 ? after : matches.length - 1;
+      const match = matches[current];
+      view.dispatch({ selection: { anchor: match.from, head: match.to } });
+      return { current: current + 1, total: matches.length };
+    }
     const selection = view.state.selection.main;
     let current = matches.findIndex(
       ({ from, to }) => selection.from === from && selection.to === to,
@@ -676,7 +682,7 @@ export class RawEditor {
    */
   replaceCurrent(replacement: string, query: string, opts: FindOptions): FindCounts {
     if (!this.view) return { current: 0, total: 0 };
-    if (!this.searchText(query, opts, replacement, false).total) return { current: 0, total: 0 };
+    if (!this.searchText(query, opts, { replacement, selectFirst: false }).total) return { current: 0, total: 0 };
     // CodeMirror replaces a selected match and advances, or only selects the
     // next match when the selection does not cover one.
     replaceNextMatch(this.view);
@@ -685,9 +691,9 @@ export class RawEditor {
 
   replaceAll(replacement: string, query: string, opts: FindOptions): FindCounts {
     if (!this.view) return { current: 0, total: 0 };
-    this.searchText(query, opts, replacement);
+    this.searchText(query, opts, { replacement });
     replaceAllMatches(this.view);
-    return this.searchText(query, opts, replacement);
+    return this.searchText(query, opts, { replacement });
   }
 
   clearSearch(): void {

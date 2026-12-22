@@ -68,12 +68,12 @@ export class DocumentFind {
 
   constructor(private readonly host: FrontmatterHost) {}
 
-  /** Search the table and the document and make the first match current. */
-  search(view: EditorView, query: string, opts: FindOptions): FindCounts {
+  search(view: EditorView, query: string, opts: FindOptions, from?: number): FindCounts {
     this.setQuery(query, opts);
-    this.current = this.matches.length ? 0 : -1;
-    runSearch(view, query, opts, this.current < 0);
-    this.paint(true);
+    this.current = this.matches.length && (from === undefined || from < 0) ? 0 : -1;
+    const doc = runSearch(view, query, opts, this.current < 0, from);
+    if (!doc.total && this.current < 0) this.current = this.matches.length - 1;
+    this.paint(from === undefined);
     return this.counts(view);
   }
 

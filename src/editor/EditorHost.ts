@@ -685,17 +685,19 @@ export class EditorHost implements FindController {
   // ── FindController (§5.13): the find card routes to the visible document
   // editor, using ProseMirror in Document/Split and CM in Markdown. ──
 
-  search(query: string, opts: FindOptions): FindCounts {
+  search(query: string, opts: FindOptions, mode?: "keepPlace"): FindCounts {
     if (this.disposed) return NO_MATCHES;
-    this.suppressMirrorScroll();
+    const start = mode === "keepPlace" ? this.viewPlace.start : undefined;
+    if (!start) this.suppressMirrorScroll();
     const counts = this.layout === "markdown"
-      ? this.activeRaw()?.searchText(query, opts) ?? NO_MATCHES
-      : this.activeWysiwyg()?.search(query, opts) ?? NO_MATCHES;
-    if (counts.total) this.viewPlace.forget();
+      ? this.activeRaw()?.searchText(query, opts, { from: start?.source }) ?? NO_MATCHES
+      : this.activeWysiwyg()?.search(query, opts, start?.doc) ?? NO_MATCHES;
+    if (counts.total && !start) this.viewPlace.forget();
     return counts;
   }
   next(): FindCounts {
     if (this.disposed) return NO_MATCHES;
+    this.viewPlace.forget();
     this.suppressMirrorScroll();
     return this.layout === "markdown"
       ? this.activeRaw()?.findNext() ?? NO_MATCHES
@@ -703,6 +705,7 @@ export class EditorHost implements FindController {
   }
   prev(): FindCounts {
     if (this.disposed) return NO_MATCHES;
+    this.viewPlace.forget();
     this.suppressMirrorScroll();
     return this.layout === "markdown"
       ? this.activeRaw()?.findPrev() ?? NO_MATCHES

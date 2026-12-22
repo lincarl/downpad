@@ -2690,7 +2690,8 @@ test("switching between Document, Split and Text keeps the same passage at the t
   }
 
   await page.keyboard.press("Control+h");
-  await expect(page.getByRole("textbox", { name: "Find in document" })).toHaveValue("");
+  const find = page.getByRole("textbox", { name: "Find in document" });
+  await expect(find).toHaveValue("");
   await area.evaluate((el) => { el.scrollTop = el.scrollHeight - el.clientHeight - 37; });
   const last = station("Document", 10);
   const before = await offset(last);
@@ -2699,6 +2700,90 @@ test("switching between Document, Split and Text keeps the same passage at the t
     await show("Document");
     expect(Math.abs(await offset(last) - before)).toBeLessThanOrEqual(2);
   }
+
+  await find.fill("Station");
+  const count = page.locator(".find-count");
+  await expect(count).toHaveText("1 of 10");
+  await station("Document", 5).evaluate((el) => el.scrollIntoView({ block: "start" }));
+  for (const view of ["Split", "Text", "Document"] as const) {
+    await show(view);
+    await expect(count).toHaveText("5 of 10");
+    expect(Math.abs(await offset(station(view, 5))), view).toBeLessThanOrEqual(2);
+  }
+  await page.getByRole("button", { name: "Next match" }).click();
+  await expect(count).toHaveText("6 of 10");
+  await page.getByRole("button", { name: "Previous match" }).click();
+  await expect(count).toHaveText("5 of 10");
+  await find.fill("Field notes");
+  await expect(count).toHaveText("1 of 2");
+  await station("Document", 5).evaluate((el) => el.scrollIntoView({ block: "start" }));
+  for (const view of ["Text", "Document"] as const) {
+    await show(view);
+    await expect(count).toHaveText("2 of 2");
+    expect(Math.abs(await offset(station(view, 5)))).toBeLessThanOrEqual(2);
+  }
+});
+
+test("switching from Text keeps a title, link definition or folded heading at the top", async () => {
+  const file = path.join(directory, "route.md");
+  const links = Array.from({ length: 40 }, (_, i) => `[stop${i}]: https://example.com/${i}`).join("\n");
+  const intro = "Heading before references with a short introduction to this list of sources.";
+  await writeFile(file, ["# Outbound", intro, links, "Last stop.", "# Return", "More stops.\n\n".repeat(40)].join("\n\n"));
+  await launch(file);
+  const resize = (width: number) => app!.evaluate(({ BrowserWindow }, w) => BrowserWindow.getAllWindows()[0]!.setContentSize(w, 760), width);
+  await resize(1200);
+  const raw = page.locator(".editor-pane-raw:not([hidden])");
+  const show = async (name: "Text" | "Split" | "Document") => {
+    await page.getByRole("radio", { name, exact: true }).click();
+    await expect(raw).toHaveCount(name === "Document" ? 0 : 1);
+    if (name === "Split") await expect(page.locator(".editor-pane-wysiwyg")).toHaveClass(/md-row-aligned/);
+    await twoFrames();
+  };
+  const atTop = async (line: Locator) => {
+    const offset = await line.evaluate((el) => el.getBoundingClientRect().top - el.closest(".editor-area")!.getBoundingClientRect().top);
+    expect.soft(Math.abs(offset), await line.innerText()).toBeLessThanOrEqual(2);
+  };
+  const switchAt = async (line: Locator, view: "Document" | "Split") => {
+    await line.evaluate((el) => el.scrollIntoView({ block: "start" }));
+    await show(view);
+    await atTop(view === "Document" ? page.locator(heading).first() : line);
+  };
+  await show("Text");
+  const title = raw.locator(".cm-line").first();
+  await switchAt(title, "Document");
+
+  await show("Text");
+  const link = raw.locator(".cm-line", { hasText: "[stop20]" });
+  await switchAt(link, "Split");
+  await resize(940);
+  await expect.poll(() => page.evaluate(() => window.innerWidth)).toBe(940);
+  await twoFrames();
+  await atTop(link);
+
+  await show("Text");
+  await raw.evaluate((el) => { el.scrollTop = 0; });
+  await raw.locator('.cm-foldGutter span[title="Fold line"]').first().click();
+  await expect(raw.locator(".cm-foldPlaceholder")).toBeVisible();
+  await switchAt(title, "Document");
+});
+
+test("returning to the Text view far down a long document shows the paragraph the Document view had at the top", async () => {
+  const file = path.join(directory, "stops.md");
+  await writeFile(file, "---\ntitle: Stops\n---\n\n# Stops\n\n" + Array.from({ length: 258 }, (_, i) => `Stop ${i} here.\n\n`).join(""));
+  await launch(file);
+  await app!.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]!.setContentSize(1200, 800));
+  const text = page.getByRole("radio", { name: "Text", exact: true });
+  await text.click();
+  await expect(page.locator(".editor-pane-raw .cm-line").first()).toBeInViewport();
+  await page.getByRole("radio", { name: "Document", exact: true }).click();
+  const paragraph = page.locator(".editor-pane-wysiwyg:not([hidden]) p", { hasText: "Stop 121 " });
+  await paragraph.evaluate((el) => el.scrollIntoView({ block: "start" }));
+  await twoFrames();
+  await text.click();
+  const line = page.locator(".editor-pane-raw .cm-line", { hasText: "Stop 121 " });
+  // CodeMirror measures the lines around the new place over a few frames.
+  for (let i = 0; i < 5; i++) await twoFrames();
+  expect(Math.abs(await line.evaluate((el) => el.getBoundingClientRect().top - el.closest(".editor-area")!.getBoundingClientRect().top))).toBeLessThanOrEqual(2);
 });
 
 test("the aligned Split view keeps its place after a switch to another tab and back", async () => {

@@ -51,13 +51,14 @@ interface Pane {
 
 interface Place {
   passage: Passage | null;
+  line?: { at: number; offset: number };
   splitSide: Side;
   above: number;
 }
 
 interface HeldPlace {
   place: Place;
-  scrolls: Map<HTMLElement, { top: number; height: number }>;
+  scrolls: Map<HTMLElement, { top: number; height: number; width: number }>;
   stop: () => void;
 }
 
@@ -65,11 +66,9 @@ function heights(pane: Pane, side: Side, scroller: HTMLElement): Height {
   const origin = pane.el === scroller ? 0
     : pane.el.getBoundingClientRect().top - scroller.getBoundingClientRect().top + scroller.scrollTop;
   return (block) => {
-    const measured = pane.blocks.measure(block ? [{ at: block[side], text: block.text }] : [], true);
+    const measured = pane.blocks.measure(block ? [{ at: block[side], text: false }] : [], true);
     if (!measured) return NaN;
-    if (!block) return origin + measured.end;
-    // At the start of the document space goes above the padding, not the text.
-    return origin + (side === "doc" && block.doc <= 0 ? measured.tops[0] : measured.starts[0]);
+    return origin + (block ? measured.tops[0] : measured.end);
   };
 }
 
@@ -92,14 +91,18 @@ export class ViewPlace {
 
   constructor(private readonly split: SplitAlignment, private readonly sync: ScrollSync) {}
 
+  get start(): Pick<Anchor, "doc" | "source"> {
+    return this.held?.place.passage?.start ?? { doc: -1, source: 0 };
+  }
+
   forget(): void {
     this.held?.stop();
     this.held = null;
   }
 
   private unmoved(measuring = false): boolean {
-    return !!this.held && [...this.held.scrolls].every(([el, { top, height }]) =>
-      el.scrollTop === top || (measuring && el.scrollHeight !== height));
+    return !!this.held && [...this.held.scrolls].every(([el, { top, height, width }]) =>
+      el.scrollTop === top || (measuring && (el.scrollHeight !== height || el.clientWidth !== width)));
   }
 
   change(area: HTMLElement, doc: Pane, source: Pane, from: EditorLayout, to: EditorLayout): () => void {
@@ -113,7 +116,8 @@ export class ViewPlace {
     if (!place) {
       const { natural, above } = this.split.withoutSpace(side, before.scrollTop);
       const passage = before.scrollTop === 0 ? null : passageAt(natural, heights(panes[side], side, before), source.blocks, doc.blocks);
-      place = { passage, above, splitSide: from === "split" ? side : "doc" };
+      const line = from === "markdown" && passage ? source.blocks.lineAtTop?.() : undefined;
+      place = { passage, above, splitSide: side, line };
     }
 
     return () => this.restore(area, panes, to, place);
@@ -125,7 +129,10 @@ export class ViewPlace {
     const pane = panes[target];
     const scroller = to === "document" ? area : pane.el;
     if (to !== "split" && passage?.start) pane.blocks.reveal?.(passage.start[target]);
-    if (to === "split") this.split.align();
+    if (to === "split") {
+      this.split.heldSide = target;
+      this.split.align();
+    }
 
     // CodeMirror can replace estimates as lines wrap, and images can load
     // later. Follow those changes only until the reader takes over.
@@ -134,12 +141,15 @@ export class ViewPlace {
     let frame: number | null = null;
     const restore = (): void => {
       frame = null;
-      if (!this.unmoved(true)) return this.forget();
-      const top = passage ? this.split.withSpace(target, heightAt(passage, heights(pane, target, scroller)), above) : 0;
+      const line = target === "source" ? place.line : undefined;
+      const natural = line && line.at !== passage?.start?.source
+        ? (pane.blocks.measure([{ at: line.at, text: false }], true)?.tops[0] ?? NaN) + line.offset
+        : passage ? heightAt(passage, heights(pane, target, scroller)) : 0;
+      const top = passage ? this.split.withSpace(target, natural, above) : 0;
       if (!Number.isFinite(top)) return this.forget();
       for (const el of to === "split" ? [panes.doc.el, panes.source.el] : [scroller]) {
         this.sync.scrollQuietly(el, top);
-        scrolls.set(el, { top: el.scrollTop, height: el.scrollHeight });
+        scrolls.set(el, { top: el.scrollTop, height: el.scrollHeight, width: el.clientWidth });
       }
     };
     const schedule = (): void => {
@@ -147,6 +157,7 @@ export class ViewPlace {
     };
     const stopListening = pane.blocks.onLayoutChange(schedule);
     const stop = (): void => {
+      this.split.heldSide = null;
       controller.abort();
       stopListening();
       if (frame !== null) cancelAnimationFrame(frame);
@@ -154,7 +165,9 @@ export class ViewPlace {
     const options = { capture: true, passive: true, signal: controller.signal };
     for (const event of ["pointerdown", "keydown", "wheel", "beforeinput"]) area.addEventListener(event, stop, options);
     area.addEventListener("scroll", () => {
-      if (!this.unmoved(true)) this.forget();
+      // CodeMirror scrolls by itself after it has measured lines, which has
+      // already scheduled a restore.
+      if (frame === null && !this.unmoved(true)) this.forget();
     }, options);
     this.held = { place, scrolls, stop };
     restore();

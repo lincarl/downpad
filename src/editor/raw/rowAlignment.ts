@@ -211,6 +211,13 @@ export function rawAlignedPane(
    *  of the text is made again once the parser has read more. */
   let outlined: { doc: EditorState["doc"]; tree: ReturnType<typeof syntaxTree> | null; outline: OutlineBlock[] } | null = null;
   return {
+    lineAtTop: () => {
+      const editor = view();
+      if (!editor) return;
+      const top = pane.getBoundingClientRect().top - editor.documentTop;
+      const line = editor.lineBlockAtHeight(top + 0.5);
+      return { at: line.from, offset: top - line.top };
+    },
     reveal: (at) => {
       // Unlike lineBlockAt, this finishes the pending measurement at the new
       // width. Scrolling first can leave the line at the top undrawn.
@@ -242,6 +249,8 @@ export function rawAlignedPane(
       const middle = editor.defaultLineHeight / 2;
       // Space goes in right above the line.
       const starts = blocks.map((block, index) => {
+        const row = editor.lineBlockAt(block.at);
+        if (visibleLines && row.from < block.at) return top + row.bottom - above[index];
         if (visibleLines && !set.size && block.at >= editor.viewport.from && block.at <= editor.viewport.to) {
           // A large change of width can leave the line height estimates out
           // of step with lines already drawn on screen.
@@ -249,7 +258,7 @@ export function rawAlignedPane(
           const line = (node instanceof Element ? node : node.parentElement)?.closest(".cm-line");
           if (line) return line.getBoundingClientRect().top - origin;
         }
-        return top + editor.lineBlockAt(block.at).top - above[index];
+        return top + row.top - above[index];
       });
       const tops = blocks.map((block, index) => starts[index] + (block.text ? middle : 0));
       const doc = editor.state.doc;
