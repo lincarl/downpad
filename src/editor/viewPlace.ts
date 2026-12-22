@@ -2,11 +2,10 @@ import { anchorsOf, type AlignedPane, type OutlineBlock, type SplitAlignment } f
 import type { ScrollSync } from "./scrollSync";
 import type { EditorLayout } from "../state/types";
 
-interface Block {
-  doc: number;
-  source?: number;
-  text: boolean;
-}
+type Side = "doc" | "source";
+
+/** A block's position in each editor, as far as it is known. */
+type Block = Partial<Record<Side, number>> & { text: boolean };
 
 type Height<T = Block> = (block?: T) => number;
 
@@ -48,8 +47,6 @@ export function heightAt<T>(place: Passage<T>, height: Height<T>): number {
   return start + (end - start) * place.fraction;
 }
 
-type Side = "doc" | "source";
-
 interface Pane {
   el: HTMLElement;
   blocks: AlignedPane;
@@ -64,9 +61,9 @@ function scrollOf(el: HTMLElement): Scroll {
 
 interface Reading {
   passage?: Passage;
-  /** The passage by top-level blocks, whose Markdown positions are known
-   *  without the other editor. */
-  coarse?: Passage;
+  /** The outline of the only editor that was up to date, which pairs the
+   *  passage with the other one later, also when this one is gone. */
+  alone?: { side: Side; outline: readonly OutlineBlock[] };
   line?: { at: number; fraction: number };
   splitSide: Side;
   above: number;
@@ -95,7 +92,7 @@ function heights(pane: Pane, side: Side, scroller: HTMLElement): Height {
     : pane.el.getBoundingClientRect().top - scroller.getBoundingClientRect().top + scroller.scrollTop;
   return (block) => {
     // At the start of the document space goes above the padding, not the block.
-    const first = side === "doc" && !!block && block.doc <= 0;
+    const first = side === "doc" && block?.doc !== undefined && block.doc <= 0;
     const at = block?.[side];
     if (block && at === undefined) return NaN;
     const measured = pane.blocks.measure(at === undefined ? [] : [{ at, text: !!block?.text && !first }], true);
@@ -104,49 +101,33 @@ function heights(pane: Pane, side: Side, scroller: HTMLElement): Height {
   };
 }
 
-function documentBlocks(doc: AlignedPane, outline: readonly OutlineBlock[]): Block[] {
-  const starts = doc.sourceStarts?.();
-  return outline.map((block, i) => ({
-    doc: block.at, source: starts?.length === outline.length ? starts[i] : undefined, text: !!block.text,
-  }));
+function withChildren(outline: readonly OutlineBlock[], side: Side): Block[] {
+  return outline.flatMap((block) => [{ [side]: block.at, text: !!block.text }, ...withChildren(block.children ?? [], side)]);
 }
 
-function withChildren(outline: readonly OutlineBlock[]): Block[] {
-  return outline.flatMap((block) => [{ doc: block.at, text: !!block.text }, ...withChildren(block.children ?? [])]);
-}
-
-function passageAt(top: number, height: Height, doc: AlignedPane, source?: AlignedPane): Pick<Reading, "passage" | "coarse"> {
+function passageAt(top: number, height: Height, doc: AlignedPane, source: AlignedPane): Passage {
   const outline = doc.outline() ?? [];
-  const blocks = documentBlocks(doc, outline);
-  if (!source || blocks[0]?.source !== undefined) {
+  const starts = doc.sourceStarts?.();
+  if (starts && starts.length === outline.length) {
+    const blocks = outline.map((block, i): Block => ({ doc: block.at, source: starts[i], text: !!block.text }));
     const passage = betweenBlocks(top, blocks, height);
-    if (!passage.start || !outline[blocks.indexOf(passage.start)].children?.length) return { passage };
     // Only the split's outlines also pair individual list items and table rows.
-    if (!source) return { passage: betweenBlocks(top, withChildren(outline), height), coarse: passage };
+    if (!passage.start || !outline[blocks.indexOf(passage.start)].children?.length) return passage;
   }
-  return { passage: betweenBlocks(top, anchorsOf(source.outline(true) ?? [], outline), height) };
+  return betweenBlocks(top, anchorsOf(source.outline(true) ?? [], outline), height);
 }
 
-/** A tab can leave before its other editor has ever been built. */
-function pair(reading: Reading, target: Side, { doc, source }: Panes): void {
-  const { passage, line } = reading;
-  if (doc && target === "doc" && !passage && line) {
-    const outline = doc.blocks.outline() ?? [];
-    const blocks = source ? anchorsOf(source.blocks.outline(true) ?? [], outline) : documentBlocks(doc.blocks, outline);
-    if (blocks[0]?.source === undefined) return;
-    const match = betweenBlocks(line.at, blocks, (block) => block?.source ?? Infinity);
-    if (match.start?.source === line.at) match.fraction = line.fraction;
-    reading.passage = match;
-  }
-  if (target === "source" && !line && passage) {
-    const open = [passage.start, passage.end].filter((block): block is Block => !!block && block.source === undefined);
-    if (open.length && doc && source) {
-      const blocks = anchorsOf(source.blocks.outline(true) ?? [], doc.blocks.outline() ?? []);
-      // A list item's first paragraph has no pair of its own, as it starts on
-      // the item's line.
-      for (const block of open) block.source = blocks.filter((pair) => pair.doc <= block.doc).at(-1)?.source;
-    }
-    if (open.some((block) => block.source === undefined)) reading.passage = reading.coarse ?? passage;
+/** Give a passage noted in one editor alone its positions in `target`. */
+function pair({ passage, alone }: Reading, target: Side, pane: Pane): void {
+  if (!passage || !alone || alone.side === target) return;
+  const { side, outline } = alone;
+  const other = pane.blocks.outline(true) ?? [];
+  const pairs = side === "doc" ? anchorsOf(other, outline) : anchorsOf(outline, other);
+  // A list item's first paragraph has no pair of its own, as it starts on the
+  // item's line, so the nearest pair before it counts.
+  for (const block of [passage.start, passage.end]) {
+    const at = block?.[side];
+    if (block && at !== undefined) block[target] = pairs.filter((anchor) => anchor[side] <= at).at(-1)?.[target];
   }
 }
 
@@ -181,13 +162,16 @@ export class ViewPlace {
     const scroll = scrollOf(before);
     if (!reading) {
       const { natural, above } = this.split.withoutSpace(side, scroll.top);
-      const passages = scroll.top && panes.doc
-        ? passageAt(natural, heights(pane, side, before), panes.doc.blocks, panes.source?.blocks) : {};
+      const { doc, source } = panes;
+      const height = heights(pane, side, before);
+      const alone = scroll.top && !(doc && source) ? { side, outline: pane.blocks.outline(true) ?? [] } : undefined;
+      const passage = alone ? betweenBlocks(natural, withChildren(alone.outline, side), height)
+        : scroll.top && doc && source ? passageAt(natural, height, doc.blocks, source.blocks) : undefined;
       // Find can scroll the split's document pane alone. Otherwise keep the
       // Markdown line too, including lines with no block in the document.
       const readLine = layout === "markdown" || (layout === "split" && !this.sync.isAhead(pane.el));
-      const line = scroll.top && readLine ? panes.source?.blocks.lineAtTop?.() : undefined;
-      reading = { ...passages, above, splitSide: side, line };
+      const line = scroll.top && readLine ? source?.blocks.lineAtTop?.() : undefined;
+      reading = { passage, alone, above, splitSide: side, line };
     }
     return { layout, scroll, reading };
   }
@@ -212,16 +196,15 @@ export class ViewPlace {
       return;
     }
 
-    pair(reading, target, panes);
+    pair(reading, target, pane);
     const { passage, above } = reading;
-    if (target === "doc" && reading.line && !passage) return;
     const at = target === "source" ? reading.line?.at ?? passage?.start?.source : passage?.start?.doc;
     if (to !== "split" && at !== undefined) pane.blocks.reveal?.(at);
     if (to === "split") this.split.heldSide = target;
 
     // CodeMirror can replace estimates as lines wrap, and images can load
     // later. Follow those changes only until the reader takes over.
-    const scrolls: HeldPlace["scrolls"] = new Map();
+    const scrolls: HeldPlace["scrolls"] = new Map(scrollers.map((el) => [el, scrollOf(el)]));
     const controller = new AbortController();
     let frame: number | null = null;
     const restore = (): void => {
@@ -237,7 +220,8 @@ export class ViewPlace {
         ? (pane.blocks.measure([{ at: line.at, text: false }], true)?.tops[0] ?? NaN) + line.fraction * (pane.blocks.rowOf?.(line.at)?.height ?? 0)
         : passage ? heightAt(passage, heights(pane, target, scroller)) : 0;
       const top = passage || line ? this.split.withSpace(target, natural, above) : 0;
-      if (!Number.isFinite(top)) return this.forget();
+      // A view that cannot show the place keeps it for the way back.
+      if (!Number.isFinite(top)) return stop();
       for (const el of scrollers) {
         this.sync.scrollQuietly(el, top);
         scrolls.set(el, scrollOf(el));

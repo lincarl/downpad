@@ -2862,6 +2862,9 @@ test("a document keeps its passage when its editors were dropped and the view ch
   const line = (n: number) => page.locator(".editor-pane:not([hidden]) :is(.cm-line, .ProseMirror > p)", { hasText: `Day ${n}.` });
   const offset = (n: number) => line(n).evaluate((el) =>
     Math.abs(el.getBoundingClientRect().top - el.closest(".editor-area")!.getBoundingClientRect().top));
+  // An edit leaves the document without known positions in the Markdown.
+  await line(3).click();
+  await page.keyboard.type("Walk. ");
   for (const [view, day] of [["Text", 12], ["Text", 15], ["Document", 10]] as const) {
     await line(day).dispatchEvent("wheel");
     await line(day).evaluate((el) => el.scrollIntoView({ block: "start" }));
@@ -2876,6 +2879,32 @@ test("a document keeps its passage when its editors were dropped and the view ch
     await twoFrames();
     expect.soft(await offset(day), `Day ${day} in ${view}`).toBeLessThanOrEqual(22);
   }
+});
+
+test("a file open only in Text keeps its place in a long last code block when another tab changes to Document", async () => {
+  const file = path.join(directory, "steps.md");
+  const other = path.join(directory, "map.md");
+  await writeFile(file, `# Steps\n\n\`\`\`js\n${Array.from({ length: 150 }, (_, i) => `step(${i + 1});`).join("\n")}\n\`\`\`\n`);
+  await writeFile(other, "# Map\n");
+  await launch(other);
+  await page.getByRole("radio", { name: "Text", exact: true }).click();
+  await chooseOpen(file);
+  const step = (pane: string) => page.locator(`.editor-pane-${pane}:not([hidden]) .cm-line`, { hasText: "step(60);" });
+  await expect(page.locator(".editor-pane-raw:not([hidden])")).toContainText("# Steps");
+  // The line is drawn once the page is near it.
+  await page.locator(".editor-pane-raw:not([hidden])").evaluate((el) => { el.scrollTop = 1000; });
+  await step("raw").evaluate((el) => el.scrollIntoView({ block: "start" }));
+  await twoFrames();
+  await page.getByRole("tab", { name: /map\.md/ }).click();
+  await expect(page.locator(".editor-pane-raw:not([hidden])")).toContainText("# Map");
+  await page.getByRole("radio", { name: "Document", exact: true }).click();
+  await expect(page.locator(".editor-pane-wysiwyg:not([hidden]) h1")).toHaveText("Map");
+  await page.getByRole("tab", { name: /steps\.md/ }).click();
+  await expect(step("wysiwyg")).toBeAttached();
+  await twoFrames();
+  // The block's own controls take some of its height, so a few lines can differ.
+  const offset = await step("wysiwyg").evaluate((el) => el.getBoundingClientRect().top - el.closest(".editor-area")!.getBoundingClientRect().top);
+  expect(Math.abs(offset)).toBeLessThanOrEqual(60);
 });
 
 test("returning to Text through another tab keeps the line a shorter Document view could not reach", async () => {
