@@ -75,13 +75,18 @@ function click(control: Element): void {
   }
 }
 
-/** Open the handle's menu and wait past its debounced eligibility check. */
+/** Open the handle's menu and wait for its debounced eligibility check. The
+ *  click always shows the menu at first. The check then hides it or gives it a
+ *  position, so only a position proves that a shown menu passed the check. */
 async function add(view: EditorView, pos: number, menuVisible = true): Promise<HTMLElement> {
   const handle = await hover(view, pos);
   click(handle.querySelector(".operation-item")!);
-  await new Promise((resolve) => setTimeout(resolve, 60));
-  const menu = view.dom.parentElement!.querySelector<HTMLElement>(".milkdown-slash-menu")!;
-  expect(menu.dataset.show).toBe(String(menuVisible));
+  const menu = await vi.waitFor(() => {
+    const found = view.dom.parentElement!.querySelector<HTMLElement>(".milkdown-slash-menu")!;
+    expect(found.dataset.show).toBe(String(menuVisible));
+    if (menuVisible) expect(found.style.left).not.toBe("");
+    return found;
+  });
   expect(view.hasFocus()).toBe(true);
   return menu;
 }
