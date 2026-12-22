@@ -2704,6 +2704,8 @@ test("switching between Document, Split and Text keeps the same passage at the t
   await find.fill("Station");
   const count = page.locator(".find-count");
   await expect(count).toHaveText("1 of 10");
+  // Find scrolls to its match once more in its next frame, here and below.
+  await twoFrames();
   await station("Document", 5).evaluate((el) => el.scrollIntoView({ block: "start" }));
   for (const view of ["Split", "Text", "Document"] as const) {
     await show(view);
@@ -2716,6 +2718,7 @@ test("switching between Document, Split and Text keeps the same passage at the t
   await expect(count).toHaveText("5 of 10");
   await find.fill("Field notes");
   await expect(count).toHaveText("1 of 2");
+  await twoFrames();
   await station("Document", 5).evaluate((el) => el.scrollIntoView({ block: "start" }));
   for (const view of ["Text", "Document"] as const) {
     await show(view);
@@ -2737,6 +2740,7 @@ test("switching between Document, Split and Text keeps the same passage at the t
   // A key typed after the switch replaces no match that is off screen.
   await find.fill("Field notes");
   await expect(count).toHaveText(/of 2$/);
+  await twoFrames();
   await station("Text", 5).or(raw.locator(".cm-line").last()).first().evaluate((el) => el.scrollIntoView({ block: "start" }));
   await show("Document");
   await expect(count).toHaveText("0 of 2");
@@ -2844,6 +2848,8 @@ test("find goes on from the page after a view switch, in the middle of a code bl
   await expect(count).toHaveText("1 of 8");
   await page.getByRole("button", { name: "Next match" }).click();
   await expect(count).toHaveText("2 of 8");
+  // Find scrolls to its match once more in its next frame, here and below.
+  await twoFrames();
   await raw.locator(".cm-line", { hasText: "step(52);" }).evaluate((el) => el.scrollIntoView({ block: "start" }));
   await twoFrames();
   // The code block's editor is not drawn yet, so no match counts as shown.
@@ -2851,6 +2857,7 @@ test("find goes on from the page after a view switch, in the middle of a code bl
   await expect(count).toHaveText("0 of 8");
   await page.getByRole("button", { name: "Next match" }).click();
   await expect(count).toHaveText("2 of 8");
+  await twoFrames();
 
   const row = page.locator(".editor-pane-wysiwyg td", { hasText: "measured by hand" });
   await row.evaluate((el) => {
