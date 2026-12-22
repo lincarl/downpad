@@ -2804,6 +2804,31 @@ test("a document keeps the same passage at the top when the view changes in anot
   await expect(stop("Text", 17)).toBeInViewport();
 });
 
+for (const kind of ["table row", "list item"]) test(`a document whose Text view was never open keeps its ${kind} when another tab changes to Text`, async () => {
+  const file = path.join(directory, "survey.md");
+  const other = path.join(directory, "map.md");
+  const note = "Measured by hand near the old mill. ";
+  const rows = Array.from({ length: 90 }, (_, i) => {
+    const text = note.repeat(i < 40 ? 12 : 1).trim();
+    return kind === "table row" ? `| Row ${i + 1}. | ${text} |` : `- Row ${i + 1}. ${text}`;
+  });
+  await writeFile(file, `# Survey\n\n${kind === "table row" ? "| Place | Note |\n| --- | --- |\n" : ""}${rows.join("\n")}\n`);
+  await writeFile(other, "# Map\n");
+  await launch(file);
+  await page.locator(".editor-pane-wysiwyg :is(td, li)", { hasText: "Row 30." }).evaluate((el) => el.scrollIntoView({ block: "start" }));
+  await twoFrames();
+  await chooseOpen(other);
+  await expect(page.locator(".editor-pane:not([hidden]) h1")).toHaveText("Map");
+  await page.getByRole("radio", { name: "Text", exact: true }).click();
+  await expect(page.locator(".editor-pane-raw:not([hidden])")).toContainText("# Map");
+  await page.getByRole("tab", { name: /survey\.md/ }).click();
+  const line = page.locator(".editor-pane-raw:not([hidden]) .cm-line", { hasText: "Row 30." });
+  await expect(line).toBeAttached();
+  await twoFrames();
+  const offset = await line.evaluate((el) => el.getBoundingClientRect().top - el.closest(".editor-area")!.getBoundingClientRect().top);
+  expect(Math.abs(offset)).toBeLessThanOrEqual(22);
+});
+
 for (const [kept, retained] of [["in memory", 5], ["dropped from memory", 1]] as const) test(`a new Document tab starts at the top and a shorter tab leaves the first document in place, with its editor ${kept}`, async () => {
   await writeFile(path.join(directory, "profile", "settings.toml"), `hasSeenWelcome = true\nhasCheckedDefaultHandler = true\nmaxRetainedTabEditors = ${retained}\n`);
   const first = path.join(directory, "first.md");
@@ -2824,6 +2849,83 @@ for (const [kept, retained] of [["in memory", 5], ["dropped from memory", 1]] as
   await expect(title).toHaveText("First");
   await twoFrames();
   expect(await area.evaluate((el) => el.scrollTop)).toBe(1200);
+});
+
+test("a document keeps its passage when its editors were dropped and the view changed or stayed in Text", async () => {
+  await writeFile(path.join(directory, "profile", "settings.toml"), "hasSeenWelcome = true\nhasCheckedDefaultHandler = true\nmaxRetainedTabEditors = 1\n");
+  const file = path.join(directory, "route.md");
+  const other = path.join(directory, "map.md");
+  await writeFile(file, Array.from({ length: 80 }, (_, i) => `Day ${i + 1}.\n\n`).join(""));
+  await writeFile(other, "# Map\n");
+  await launch(other);
+  await chooseOpen(file);
+  const line = (n: number) => page.locator(".editor-pane:not([hidden]) :is(.cm-line, .ProseMirror > p)", { hasText: `Day ${n}.` });
+  const offset = (n: number) => line(n).evaluate((el) =>
+    Math.abs(el.getBoundingClientRect().top - el.closest(".editor-area")!.getBoundingClientRect().top));
+  for (const [view, day] of [["Text", 12], ["Text", 15], ["Document", 10]] as const) {
+    await line(day).dispatchEvent("wheel");
+    await line(day).evaluate((el) => el.scrollIntoView({ block: "start" }));
+    await twoFrames();
+    expect(await offset(day)).toBeLessThanOrEqual(1);
+    await page.getByRole("tab", { name: /map\.md/ }).click();
+    await expect(page.locator(".editor-pane:not([hidden])")).toContainText("Map");
+    await page.getByRole("radio", { name: view, exact: true }).click();
+    await expect(page.locator(view === "Text" ? ".editor-pane-raw:visible" : ".editor-pane-wysiwyg:visible")).toContainText("Map");
+    await page.getByRole("tab", { name: /route\.md/ }).click();
+    await expect(line(day)).toBeAttached();
+    await twoFrames();
+    expect.soft(await offset(day), `Day ${day} in ${view}`).toBeLessThanOrEqual(22);
+  }
+});
+
+test("returning to Text through another tab keeps the line a shorter Document view could not reach", async () => {
+  const file = path.join(directory, "sources.md");
+  const other = path.join(directory, "notes.md");
+  const links = Array.from({ length: 80 }, (_, i) => `[note${i}]: https://example.com/${i}`);
+  await writeFile(file, "# Sources\n\n" + links.join("\n") + "\n");
+  await writeFile(other, "# Notes\n");
+  await launch(other);
+  await chooseOpen(file);
+  const text = page.getByRole("radio", { name: "Text", exact: true });
+  await text.click();
+  const raw = page.locator(".editor-pane-raw:not([hidden])");
+  const line = raw.locator(".cm-line", { hasText: "[note20]" });
+  await line.dispatchEvent("wheel");
+  await line.evaluate((el) => el.scrollIntoView({ block: "start" }));
+  await twoFrames();
+  const top = () => raw.evaluate((el) => el.scrollTop);
+  const before = await top();
+  expect(before).toBeGreaterThan(300);
+  await page.getByRole("radio", { name: "Document", exact: true }).click();
+  await expect(page.locator(".editor-pane-wysiwyg:not([hidden]) h1")).toHaveText("Sources");
+  expect(await page.locator(".editor-area").evaluate((el) => el.scrollTop)).toBe(0);
+  await page.getByRole("tab", { name: /notes\.md/ }).click();
+  await text.click();
+  await expect(raw).toContainText("# Notes");
+  await page.getByRole("tab", { name: /sources\.md/ }).click();
+  await expect(line).toBeAttached();
+  await twoFrames();
+  expect(Math.abs(await top() - before)).toBeLessThanOrEqual(1);
+});
+
+test("a document keeps its passage when another tab enlarges the text", async () => {
+  const file = path.join(directory, "trail.md");
+  const other = path.join(directory, "map.md");
+  const sections = Array.from({ length: 15 }, (_, i) => `## Stop ${i + 1}\n\n${"Follow the path along the river. ".repeat(10).trim()}`);
+  await writeFile(file, sections.join("\n\n") + "\n");
+  await writeFile(other, "# Map\n");
+  await launch(file);
+  const stop = page.locator(".editor-pane:not([hidden]) h2", { hasText: "Stop 8" });
+  await stop.evaluate((el) => el.scrollIntoView({ block: "start" }));
+  await chooseOpen(other);
+  await expect(page.locator(".editor-pane:not([hidden]) h1")).toHaveText("Map");
+  await page.getByRole("button", { name: "Increase text size" }).click();
+  await expect(page.getByRole("button", { name: /^Document text size,/ })).toHaveText("110%");
+  await page.getByRole("tab", { name: /trail\.md/ }).click();
+  await expect(stop).toBeAttached();
+  await twoFrames();
+  const offset = await stop.evaluate((el) => el.getBoundingClientRect().top - el.closest(".editor-area")!.getBoundingClientRect().top);
+  expect(Math.abs(offset)).toBeLessThanOrEqual(22);
 });
 
 test("returning after Recent and a view change in another tab keeps the Text passage in Document", async () => {

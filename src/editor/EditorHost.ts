@@ -36,7 +36,7 @@ import type { DropTarget } from "./wysiwyg/fileDrop";
 import { RawEditor } from "./raw/RawEditor";
 import { ScrollSync } from "./scrollSync";
 import { SplitAlignment } from "./splitAlign";
-import { ViewPlace, type SourceLine } from "./viewPlace";
+import { ViewPlace, type Place } from "./viewPlace";
 import { applySpellcheck } from "./wysiwyg/spellcheck";
 import { managedSpellingAvailable } from "./spelling";
 import type { WysiwygContext } from "./wysiwyg/context";
@@ -137,9 +137,7 @@ export class EditorHost implements FindController {
   private panes = new Map<string, Pane>();
   /** Per-tab revision (monotonic; bumped on every canonical change). */
   private rev = new Map<string, number>();
-  /** The layout each open tab was last shown in, and its place there where
-   *  the panes do not hold it. */
-  private readonly tabPlaces = new Map<string, { layout: EditorLayout; top: number; splitLine?: SourceLine }>();
+  private readonly tabPlaces = new Map<string, Place>();
   /** Tab ids in most-recently-active-first order, for LRU eviction. */
   private tabMru: string[] = [];
   /** WYSIWYG serializer/link-display config generation; bumped on settings change. */
@@ -151,6 +149,10 @@ export class EditorHost implements FindController {
    *  while that tab's panes are built. */
   get shownTabId(): string | null {
     return this.activeTabId;
+  }
+
+  get holdsPlace(): boolean {
+    return this.viewPlace.holds;
   }
 
   get showsDocumentOnly(): boolean {
@@ -902,8 +904,7 @@ export class EditorHost implements FindController {
     await this.runPaneChange(() => this.present());
   }
 
-  /** Destroy a closed tab's panes and free their DOM (spec §5.19). Call on every
-   *  tab close — including background tabs — so their panes don't leak. */
+  /** Free a tab's panes when it closes or Git replaces its text in the background. */
   async discardTab(tabId: string): Promise<void> {
     if (this.disposed) return;
     if (this.activeTabId === tabId) {
@@ -916,7 +917,8 @@ export class EditorHost implements FindController {
       if (pane) await this.destroyPane(pane);
     }
     this.rev.delete(tabId);
-    this.tabPlaces.delete(tabId);
+    if (this.hasTab(tabId)) this.forgetPassage(tabId);
+    else this.tabPlaces.delete(tabId);
     this.replacedTabs.delete(tabId);
     this.tabMru = this.tabMru.filter((t) => t !== tabId);
     if (this.activeTabId === tabId) this.activeTabId = null;
@@ -1112,10 +1114,14 @@ export class EditorHost implements FindController {
     return this.rev.get(tabId) ?? 0;
   }
 
-  private bumpRev(tabId: string, author?: Pane): void {
+  private forgetPassage(tabId: string): void {
     if (tabId === this.activeTabId) this.viewPlace.forget();
     const place = this.tabPlaces.get(tabId);
-    if (place) place.splitLine = undefined;
+    if (place) place.reading = undefined;
+  }
+
+  private bumpRev(tabId: string, author?: Pane): void {
+    this.forgetPassage(tabId);
     const next = this.revOf(tabId) + 1;
     this.rev.set(tabId, next);
     if (author) author.syncedRev = next; // the authoring pane stays in sync
@@ -1187,46 +1193,22 @@ export class EditorHost implements FindController {
 
     const area = this.root.closest<HTMLElement>(".editor-area");
     const switchingTab = id !== this.activeTabId;
-    const last = switchingTab ? this.tabPlaces.get(id) : undefined;
-    const from = switchingTab ? last?.layout : this.layout;
     const leaving = this.active();
-    if (switchingTab && this.activeTabId) {
-      const splitLine = this.layout === "split" && leaving && !this.scrollSync.isAhead(leaving.el)
-        ? this.panes.get(paneKey(this.activeTabId, "raw"))?.raw?.alignedPane()?.lineAtTop?.()
-        : undefined;
-      const top = this.layout === "document" ? area?.scrollTop ?? 0 : 0;
-      this.tabPlaces.set(this.activeTabId, { layout: this.layout, top, splitLine });
+    const switchingView = this.layout !== layout && !sourceOnly && !rebuild && !replaced;
+    if (area && this.activeTabId && (switchingTab || switchingView)) {
+      const place = this.viewPlace.leave(area, this.viewPanes(this.activeTabId), this.layout);
+      if (place) this.tabPlaces.set(this.activeTabId, place);
+    }
+    const place = this.tabPlaces.get(id);
+    this.tabPlaces.delete(id);
+    // The split's row alignment takes its space out of panes that leave the
+    // split while they still show, so each keeps the content in view.
+    if (switchingTab || layout !== "split" || !wysiwygPane || !rawPane || !this.splitAlignment.isConnectedTo(wysiwygPane.el, rawPane.el)) {
       this.disconnectSplit();
     }
     if (leaving && leaving !== wysiwygPane && !leaving.el.hidden) leaving.wysiwyg?.onHide();
-
-    let restore: (() => void) | undefined;
-    if (area && from && from !== layout && !sourceOnly && !rebuild && !replaced) {
-      const documentPane = this.panes.get(paneKey(id, "wysiwyg"));
-      const sourcePane = this.panes.get(paneKey(id, "raw"));
-      const doc = documentPane?.wysiwyg?.alignedPane();
-      const source = sourcePane?.raw?.alignedPane();
-      if (doc && source && documentPane && sourcePane && !this.isStale(documentPane) && !this.isStale(sourcePane)) {
-        if (last) {
-          // Measure the old view at its own width before the browser paints the new one.
-          this.showPanes(id, from);
-          if (from === "document") area.scrollTop = last.top;
-        }
-        restore = this.viewPlace.change(
-          area, { el: documentPane.el, blocks: doc }, { el: sourcePane.el, blocks: source }, from, layout, last?.splitLine,
-        );
-      }
-    } else {
-      this.viewPlace.forget();
-    }
-
-    // The split's row alignment takes its space out of panes that leave the
-    // split while they still show, so each keeps the content in view.
-    if (!switchingTab && (layout !== "split" || !wysiwygPane || !rawPane || !this.splitAlignment.isConnectedTo(wysiwygPane.el, rawPane.el))) {
-      this.disconnectSplit();
-    }
     this.showPanes(id, layout);
-    if (switchingTab && area && layout === "document" && !restore) area.scrollTop = last?.top ?? 0;
+    if (switchingTab && area && layout === "document") area.scrollTop = place?.layout === layout ? place.scroll.top : 0;
     this.activeTabId = id;
     // The "active" pane (find / print / focus target) is the document when it's
     // shown, otherwise the Markdown source (Markdown-only view).
@@ -1241,12 +1223,22 @@ export class EditorHost implements FindController {
     // Keep the two visible panes' scroll positions in sync (§5.3); rewires to the
     // current pair on every reveal, and disconnects whenever it isn't the split.
     this.syncScroll(wysiwygPane, rawPane);
-    restore?.();
+    if (area && place) this.viewPlace.arrive(area, this.viewPanes(id), layout, place);
     record();
     // A file dropped on this document while it was behind goes in now.
     this.wake();
 
     await this.enforceLru();
+  }
+
+  private viewPanes(id: string) {
+    const pane = (view: View) => {
+      const current = this.panes.get(paneKey(id, view));
+      if (!current || this.isStale(current)) return;
+      const blocks = (current.wysiwyg ?? current.raw)?.alignedPane();
+      return blocks ? { el: current.el, blocks } : undefined;
+    };
+    return { doc: pane("wysiwyg"), source: pane("raw") };
   }
 
   private showPanes(id: string, layout: EditorLayout): void {
@@ -1616,6 +1608,8 @@ export class EditorHost implements FindController {
   }
 
   private async destroyPane(pane: Pane): Promise<void> {
+    const place = this.tabPlaces.get(pane.tabId);
+    if (place) place.dropped = true;
     const key = paneKey(pane.tabId, pane.view);
     if (this.panes.get(key) === pane) this.panes.delete(key);
     await this.beginPaneTeardown(pane);
