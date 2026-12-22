@@ -687,7 +687,7 @@ export class EditorHost implements FindController {
 
   search(query: string, opts: FindOptions, mode?: "keepPlace"): FindCounts {
     if (this.disposed) return NO_MATCHES;
-    const start = mode === "keepPlace" ? this.viewPlace.start : undefined;
+    const start = mode === "keepPlace" ? this.viewPlace.start : null;
     if (!start) this.suppressMirrorScroll();
     const counts = this.layout === "markdown"
       ? this.activeRaw()?.searchText(query, opts, { from: start?.source }) ?? NO_MATCHES
@@ -713,6 +713,7 @@ export class EditorHost implements FindController {
   }
   replaceCurrent(replacement: string, query: string, opts: FindOptions): FindCounts {
     if (this.disposed) return NO_MATCHES;
+    this.viewPlace.forget();
     this.suppressMirrorScroll();
     return this.layout === "markdown"
       ? this.activeRaw()?.replaceCurrent(replacement, query, opts) ?? NO_MATCHES
@@ -720,6 +721,7 @@ export class EditorHost implements FindController {
   }
   replaceAll(replacement: string, query: string, opts: FindOptions): FindCounts {
     if (this.disposed) return NO_MATCHES;
+    this.viewPlace.forget();
     this.suppressMirrorScroll();
     return this.layout === "markdown"
       ? this.activeRaw()?.replaceAll(replacement, query, opts) ?? NO_MATCHES

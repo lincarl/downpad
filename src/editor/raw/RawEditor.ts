@@ -30,7 +30,7 @@ import type { AlignedPane } from "../splitAlign";
 import { sourceCodeSpellcheck } from "./spellcheck";
 import { sourceSpelling } from "./liveSpelling";
 import type { FindCounts, FindOptions } from "../wysiwyg/findEngine";
-import { codeMirrorSpan, revealSpan } from "../wysiwyg/findReveal";
+import { codeMirrorSpan, revealSpan, whereShown } from "../wysiwyg/findReveal";
 import type { DropTarget, SourceEdit } from "../wysiwyg/fileDrop";
 
 /** How long edits and caret moves must pause before the find card recounts.
@@ -619,6 +619,14 @@ export class RawEditor {
     });
   }
 
+  /**
+   * Drive CodeMirror's search state from the application's find card. When no
+   * match is selected, select the first one, unless `selectFirst` is false.
+   * With `selectFirst`, the selected match is then scrolled clear of the card.
+   * With `from`, nothing scrolls. The first match from there on that is not
+   * above the screen is selected if it shows. Otherwise the caret goes before
+   * it, so Next goes to it and a keystroke does not replace it unseen.
+   */
   searchText(
     query: string,
     opts: FindOptions,
@@ -640,11 +648,20 @@ export class RawEditor {
     const matches = this.matches(searchQuery);
     if (!matches.length) return { current: 0, total: 0 };
     if (from !== undefined) {
-      const after = matches.findIndex((match) => match.from >= from);
-      const current = after >= 0 ? after : matches.length - 1;
-      const match = matches[current];
-      view.dispatch({ selection: { anchor: match.from, head: match.to } });
-      return { current: current + 1, total: matches.length };
+      // The page may have just scrolled here. With a measurement pending,
+      // coordsAtPos first draws the lines that show now.
+      view.requestMeasure();
+      const where = (match: Match) => {
+        const span = codeMirrorSpan(view, match.from, match.to);
+        return span ? whereShown(view.scrollDOM, span) : match.from < view.viewport.from ? "above" : "below";
+      };
+      let next = matches.findIndex((match) => match.from >= from);
+      if (next < 0) next = matches.length;
+      while (next < matches.length && where(matches[next]) === "above") next += 1;
+      const match = matches[next];
+      const shown = !!match && where(match) === "shown";
+      view.dispatch({ selection: shown ? { anchor: match.from, head: match.to } : { anchor: match?.from ?? from } });
+      return { current: shown ? next + 1 : 0, total: matches.length };
     }
     const selection = view.state.selection.main;
     let current = matches.findIndex(

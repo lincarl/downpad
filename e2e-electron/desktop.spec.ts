@@ -2719,9 +2719,29 @@ test("switching between Document, Split and Text keeps the same passage at the t
   await station("Document", 5).evaluate((el) => el.scrollIntoView({ block: "start" }));
   for (const view of ["Text", "Document"] as const) {
     await show(view);
-    await expect(count).toHaveText("2 of 2");
+    await expect(count).toHaveText("0 of 2");
     expect(Math.abs(await offset(station(view, 5)))).toBeLessThanOrEqual(2);
   }
+  await page.getByRole("button", { name: "Previous match" }).click();
+  await expect(count).toHaveText("2 of 2");
+
+  // Find scrolls only the document pane of the split.
+  await show("Split");
+  await find.fill("Station 9");
+  await expect(count).toHaveText("1 of 1");
+  await expect(station("Document", 9)).toBeInViewport();
+  await show("Text");
+  await expect(count).toHaveText("1 of 1");
+  await expect(station("Text", 9)).toBeInViewport();
+
+  // A key typed after the switch replaces no match that is off screen.
+  await find.fill("Field notes");
+  await expect(count).toHaveText(/of 2$/);
+  await station("Text", 5).or(raw.locator(".cm-line").last()).first().evaluate((el) => el.scrollIntoView({ block: "start" }));
+  await show("Document");
+  await expect(count).toHaveText("0 of 2");
+  await page.keyboard.type("x");
+  await expect(count).toHaveText("0 of 2");
 });
 
 test("switching from Text keeps a title, link definition or folded heading at the top", async () => {
@@ -2743,8 +2763,14 @@ test("switching from Text keeps a title, link definition or folded heading at th
     const offset = await line.evaluate((el) => el.getBoundingClientRect().top - el.closest(".editor-area")!.getBoundingClientRect().top);
     expect.soft(Math.abs(offset), await line.innerText()).toBeLessThanOrEqual(2);
   };
-  const switchAt = async (line: Locator, view: "Document" | "Split") => {
+  // The wheel event tells the app that the reader scrolls, not an editor.
+  const scrollTo = async (line: Locator) => {
+    await line.dispatchEvent("wheel");
     await line.evaluate((el) => el.scrollIntoView({ block: "start" }));
+    await twoFrames();
+  };
+  const switchAt = async (line: Locator, view: "Document" | "Split") => {
+    await scrollTo(line);
     await show(view);
     await atTop(view === "Document" ? page.locator(heading).first() : line);
   };
@@ -2754,6 +2780,11 @@ test("switching from Text keeps a title, link definition or folded heading at th
 
   await show("Text");
   const link = raw.locator(".cm-line", { hasText: "[stop20]" });
+  await switchAt(link, "Split");
+  const later = raw.locator(".cm-line", { hasText: "[stop30]" });
+  await scrollTo(later);
+  await show("Text");
+  await atTop(later);
   await switchAt(link, "Split");
   await resize(940);
   await expect.poll(() => page.evaluate(() => window.innerWidth)).toBe(940);
@@ -2765,6 +2796,9 @@ test("switching from Text keeps a title, link definition or folded heading at th
   await raw.locator('.cm-foldGutter span[title="Fold line"]').first().click();
   await expect(raw.locator(".cm-foldPlaceholder")).toBeVisible();
   await switchAt(title, "Document");
+  await scrollTo(page.locator(".editor-pane-wysiwyg p", { hasText: "Last stop." }));
+  await show("Text");
+  await atTop(title);
 });
 
 test("returning to the Text view far down a long document shows the paragraph the Document view had at the top", async () => {

@@ -14,6 +14,7 @@ import {
   replaceAll,
   replaceCurrent,
   runSearch,
+  searchInPlace,
   selectMatch,
   type FindCounts,
   type FindOptions,
@@ -55,6 +56,9 @@ export class DocumentFind {
   /** Index into `matches` of the current match; -1 when it is in the document
    *  or there is none. */
   private current = -1;
+  /** Index into the whole list of the match that Next goes to while none is
+   *  current after a search in place. */
+  private resume: number | null = null;
   /** This editor's highlights. They are registered again on each paint while a
    *  search is active, as the registry is shared by every open document. */
   private highlights: { match: Highlight; current: Highlight } | null = null;
@@ -68,12 +72,25 @@ export class DocumentFind {
 
   constructor(private readonly host: FrontmatterHost) {}
 
+  /** Search the table and the document and make the first match current. With
+   *  `from`, search in place from that document position, or from the table
+   *  when it is negative (`searchInPlace`). */
   search(view: EditorView, query: string, opts: FindOptions, from?: number): FindCounts {
     this.setQuery(query, opts);
-    this.current = this.matches.length && (from === undefined || from < 0) ? 0 : -1;
-    const doc = runSearch(view, query, opts, this.current < 0, from);
-    if (!doc.total && this.current < 0) this.current = this.matches.length - 1;
-    this.paint(from === undefined);
+    this.resume = null;
+    if (from !== undefined) {
+      const table = this.matches.length;
+      const { next, shown } = searchInPlace(view, query, opts, from);
+      const inTable = from < 0 && table > 0;
+      if (inTable) selectMatch(view, -1);
+      this.current = -1;
+      this.resume = inTable ? 0 : shown ? null : table + next;
+      this.paint(false);
+      return this.counts(view);
+    }
+    this.current = this.matches.length ? 0 : -1;
+    runSearch(view, query, opts, this.current < 0);
+    this.paint(true);
     return this.counts(view);
   }
 
@@ -81,7 +98,8 @@ export class DocumentFind {
   move(view: EditorView, delta: number): FindCounts {
     const { total, current } = this.counts(view);
     if (!total) return { total, current };
-    const next = current ? (current - 1 + delta + total) % total : delta > 0 ? 0 : total - 1;
+    const start = this.resume ?? 0;
+    const next = current ? (current - 1 + delta + total) % total : (delta > 0 ? start : start - 1 + total) % total;
     this.select(view, next);
     return this.counts(view);
   }
@@ -89,6 +107,8 @@ export class DocumentFind {
   /** Replace the current match and move on to the match after it. Replace
    *  leaves a read-only table match as it is and only moves on. */
   replaceCurrent(view: EditorView, replacement: string, query: string, opts: FindOptions): FindCounts {
+    // Show the match first, so the user sees what the next Replace changes.
+    if (this.resume !== null) return this.move(view, 1);
     const match = this.matches[this.current];
     const block = this.host.block();
     if (!match || block == null) {
@@ -154,6 +174,7 @@ export class DocumentFind {
   dispose(): void {
     this.setQuery("", NO_OPTIONS);
     this.current = -1;
+    this.resume = null;
     this.paint(false);
   }
 
@@ -178,6 +199,7 @@ export class DocumentFind {
   private select(view: EditorView, index: number): void {
     const inTable = index >= 0 && index < this.matches.length;
     this.current = inTable ? index : -1;
+    this.resume = null;
     selectMatch(view, inTable || index < 0 ? -1 : index - this.matches.length);
     this.paint(true);
   }

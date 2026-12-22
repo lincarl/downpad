@@ -66,9 +66,11 @@ function heights(pane: Pane, side: Side, scroller: HTMLElement): Height {
   const origin = pane.el === scroller ? 0
     : pane.el.getBoundingClientRect().top - scroller.getBoundingClientRect().top + scroller.scrollTop;
   return (block) => {
-    const measured = pane.blocks.measure(block ? [{ at: block[side], text: false }] : [], true);
+    // At the start of the document space goes above the padding, not the block.
+    const first = side === "doc" && !!block && block.doc <= 0;
+    const measured = pane.blocks.measure(block ? [{ at: block[side], text: block.text && !first }] : [], true);
     if (!measured) return NaN;
-    return origin + (block ? measured.tops[0] : measured.end);
+    return origin + (!block ? measured.end : first ? measured.tops[0] : measured.starts[0]);
   };
 }
 
@@ -91,8 +93,8 @@ export class ViewPlace {
 
   constructor(private readonly split: SplitAlignment, private readonly sync: ScrollSync) {}
 
-  get start(): Pick<Anchor, "doc" | "source"> {
-    return this.held?.place.passage?.start ?? { doc: -1, source: 0 };
+  get start(): Pick<Anchor, "doc" | "source"> | null {
+    return this.held && (this.held.place.passage?.start ?? { doc: -1, source: 0 });
   }
 
   forget(): void {
@@ -107,7 +109,10 @@ export class ViewPlace {
 
   change(area: HTMLElement, doc: Pane, source: Pane, from: EditorLayout, to: EditorLayout): () => void {
     const panes = { doc, source };
-    const side = from === "markdown" || (from === "split" && to === "markdown") ? "source" : "doc";
+    // Find scrolls only the split's document pane, so while the panes are
+    // apart that is the one being read.
+    const together = Math.abs(doc.el.scrollTop - source.el.scrollTop) <= 1;
+    const side = from === "markdown" || (from === "split" && to === "markdown" && together) ? "source" : "doc";
     const before = from === "document" ? area : panes[side].el;
     // Keep the original passage across a round trip. A shorter view can only
     // scroll to its end, and even an unclamped scroll rounds to whole pixels.
@@ -116,7 +121,7 @@ export class ViewPlace {
     if (!place) {
       const { natural, above } = this.split.withoutSpace(side, before.scrollTop);
       const passage = before.scrollTop === 0 ? null : passageAt(natural, heights(panes[side], side, before), source.blocks, doc.blocks);
-      const line = from === "markdown" && passage ? source.blocks.lineAtTop?.() : undefined;
+      const line = side === "source" && passage ? source.blocks.lineAtTop?.() : undefined;
       place = { passage, above, splitSide: side, line };
     }
 
@@ -141,8 +146,14 @@ export class ViewPlace {
     let frame: number | null = null;
     const restore = (): void => {
       frame = null;
-      const line = target === "source" ? place.line : undefined;
-      const natural = line && line.at !== passage?.start?.source
+      const start = passage?.start?.source;
+      let line = target === "source" && place.line?.at !== start ? place.line : undefined;
+      if (target === "source" && !line && start !== undefined) {
+        // A block in a folded section shows as the section's heading.
+        const row = pane.blocks.rowOf?.(start);
+        if (row !== undefined && row !== start) line = { at: row, offset: 0 };
+      }
+      const natural = line
         ? (pane.blocks.measure([{ at: line.at, text: false }], true)?.tops[0] ?? NaN) + line.offset
         : passage ? heightAt(passage, heights(pane, target, scroller)) : 0;
       const top = passage ? this.split.withSpace(target, natural, above) : 0;

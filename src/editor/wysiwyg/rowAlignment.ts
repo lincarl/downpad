@@ -221,17 +221,15 @@ export function docAlignedPane(parts: DocPaneParts): AlignedPane {
       if (!view || !root || !body || root.clientHeight === 0) return null;
       const { doc } = view.state;
       const layout = layoutSignature(parts, root, body);
-      if (measured?.doc === doc && measured.layout === layout) {
-        const known = measured.tops;
-        if (blocks.every((block) => known.has(blockKey(block)))) {
-          const starts = measured.starts;
-          return {
-            tops: blocks.map((block) => known.get(blockKey(block)) ?? NaN),
-            starts: blocks.map((block) => starts.get(blockKey(block)) ?? NaN),
-            end: measured.end,
-          };
-        }
-      }
+      const kept = measured?.doc === doc && measured.layout === layout ? measured : null;
+      if (!kept) gaps.clear();
+      const missing = kept ? blocks.filter((block) => !kept.tops.has(blockKey(block))) : blocks;
+      const heights = ({ tops, starts, end }: { tops: Map<string, number>; starts: Map<string, number>; end: number }) => ({
+        tops: blocks.map((block) => tops.get(blockKey(block)) ?? NaN),
+        starts: blocks.map((block) => starts.get(blockKey(block)) ?? NaN),
+        end,
+      });
+      if (kept && missing.length === 0) return heights(kept);
       const aligned = root.classList.contains(ROW_ALIGNED);
       const scrollTop = root.scrollTop;
       const overflow = root.style.overflowY;
@@ -245,18 +243,17 @@ export function docAlignedPane(parts: DocPaneParts): AlignedPane {
       }
       try {
         const origin = root.getBoundingClientRect().top - root.scrollTop;
-        gaps.clear();
         // Where space above each block goes in: the pane's top padding above
         // the frontmatter disclosure or the first block, the top of the
         // document below the disclosure, and otherwise the block's top margin.
         const frontmatter = parts.frontmatter();
-        const starts = blocks.map(({ at }) => {
+        const starts = missing.map(({ at }) => {
           if (at < 0 || (at === 0 && !frontmatter)) return 0;
           if (at === 0) return body.getBoundingClientRect().top - origin;
           const element = at < doc.content.size ? view.nodeDOM(at) : null;
           return element instanceof HTMLElement ? element.getBoundingClientRect().top - origin : NaN;
         });
-        const tops = blocks.map(({ at, text }) => {
+        const tops = missing.map(({ at, text }) => {
           const element = at < 0 ? frontmatter : at < doc.content.size ? view.nodeDOM(at) : null;
           if (!(element instanceof HTMLElement)) return NaN;
           const top = element.getBoundingClientRect().top - origin;
@@ -274,11 +271,11 @@ export function docAlignedPane(parts: DocPaneParts): AlignedPane {
         measured = {
           doc,
           layout: "",
-          tops: new Map(blocks.map((block, index) => [blockKey(block), tops[index]])),
-          starts: new Map(blocks.map((block, index) => [blockKey(block), starts[index]])),
+          tops: new Map([...(kept?.tops ?? []), ...missing.map((block, index): [string, number] => [blockKey(block), tops[index]])]),
+          starts: new Map([...(kept?.starts ?? []), ...missing.map((block, index): [string, number] => [blockKey(block), starts[index]])]),
           end,
         };
-        return { tops, starts, end };
+        return heights(measured);
       } finally {
         if (aligned) {
           root.classList.add(ROW_ALIGNED);

@@ -373,6 +373,7 @@ export interface AlignedPane {
   outline(complete?: boolean): readonly OutlineBlock[] | null;
   sourceStarts?(): number[] | null;
   lineAtTop?(): { at: number; offset: number } | undefined;
+  rowOf?(at: number): number | undefined;
   reveal?(at: number): void;
   /** Where each of `blocks` lines up (`AnchorTops`), where space above it
    *  would go in (`starts`), and where the pane's content ends, without added

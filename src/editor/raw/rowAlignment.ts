@@ -216,8 +216,10 @@ export function rawAlignedPane(
       if (!editor) return;
       const top = pane.getBoundingClientRect().top - editor.documentTop;
       const line = editor.lineBlockAtHeight(top + 0.5);
-      return { at: line.from, offset: top - line.top };
+      const [before, through] = spaceAbove(editor.state.field(spacers), [line.from, line.from + 1]);
+      return { at: line.from, offset: Math.max(0, top - line.top - (through - before)) };
     },
+    rowOf: (at) => view()?.lineBlockAt(at).from,
     reveal: (at) => {
       // Unlike lineBlockAt, this finishes the pending measurement at the new
       // width. Scrolling first can leave the line at the top undrawn.

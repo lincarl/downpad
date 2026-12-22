@@ -14,7 +14,7 @@ import { Decoration, DecorationSet } from "@milkdown/kit/prose/view";
 import type { EditorView } from "@milkdown/kit/prose/view";
 import type { EditorState } from "@milkdown/kit/prose/state";
 import type { Node as ProseNode } from "@milkdown/kit/prose/model";
-import { codeBlockMatchesView, revealMatch } from "./findReveal";
+import { codeBlockMatchesView, revealMatch, whereMatchShows } from "./findReveal";
 import { replaceText } from "./autolinkReplace";
 
 export interface FindOptions {
@@ -121,7 +121,8 @@ const EMPTY_OPTS: FindOptions = { caseSensitive: false, wholeWord: false, regex:
 export const findKey = new PluginKey<FindPluginState>("downpad-find");
 
 type FindMeta =
-  | { type: "search"; query: string; opts: FindOptions; from?: number; wrap?: boolean }
+  /** With `from`, the first match at or after that position becomes current. */
+  | { type: "search"; query: string; opts: FindOptions; from?: number }
   | { type: "current"; current: number }
   | { type: "clear" };
 
@@ -151,8 +152,7 @@ export function findPlugin(onScroll?: () => void) {
         if (meta?.type === "search") {
           const ranges = searchDoc(tr.doc, meta.query, meta.opts);
           const after = ranges.findIndex((range) => range.from >= (meta.from ?? 0));
-          const current = after >= 0 ? after : meta.wrap && ranges.length ? 0 : ranges.length - 1;
-          return { query: meta.query, opts: meta.opts, ranges, current };
+          return { query: meta.query, opts: meta.opts, ranges, current: ranges.length ? Math.max(after, 0) : -1 };
         }
         if (meta?.type === "current") {
           return { ...prev, current: meta.current };
@@ -192,11 +192,11 @@ export function matchCounts(view: EditorView): FindCounts {
   return counts(findKey.getState(view.state));
 }
 
-function selectCurrent(view: EditorView, s: FindPluginState, reveal = true): void {
+/** Select the current match, so closing the card leaves the caret there, and scroll to it. */
+function scrollToCurrent(view: EditorView, s: FindPluginState): void {
   const range = s.ranges[s.current];
   if (!range) return;
   view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, range.from, range.to)));
-  if (!reveal) return;
   revealMatch(view, range);
   // When ProseMirror changes the text of a drawn code block, as Replace does,
   // the block's CodeMirror scrolls its own cursor into view in its next frame,
@@ -209,12 +209,32 @@ function selectCurrent(view: EditorView, s: FindPluginState, reveal = true): voi
   });
 }
 
-export function runSearch(view: EditorView, query: string, opts: FindOptions, select = true, from?: number): FindCounts {
-  view.dispatch(view.state.tr.setMeta(findKey, { type: "search", query, opts, from }));
-  if (!select) return selectMatch(view, -1);
-  const state = findKey.getState(view.state);
-  if (state) selectCurrent(view, state, from === undefined);
-  return counts(state);
+/** Search the document and select its first match, or with `select` false
+ *  leave no match current because the current one is in the frontmatter table. */
+export function runSearch(view: EditorView, query: string, opts: FindOptions, select = true): FindCounts {
+  view.dispatch(view.state.tr.setMeta(findKey, { type: "search", query, opts }));
+  return selectMatch(view, select ? 0 : -1);
+}
+
+/** Search without scrolling. Of the matches from `from` on, the first that is
+ *  not above the screen becomes current if it shows. One that does not show is
+ *  not selected, as the next keystroke would replace it unseen. Returns its
+ *  index, which is the number of matches when there is none. */
+export function searchInPlace(view: EditorView, query: string, opts: FindOptions, from: number): { next: number; shown: boolean } {
+  view.dispatch(view.state.tr.setMeta(findKey, { type: "search", query, opts }));
+  const ranges = findKey.getState(view.state)?.ranges ?? [];
+  let next = ranges.findIndex((range) => range.from >= from);
+  if (next < 0) next = ranges.length;
+  while (next < ranges.length && whereMatchShows(view, ranges[next]) === "above") next += 1;
+  const range = ranges[next];
+  const shown = !!range && whereMatchShows(view, range) === "shown";
+  if (shown) {
+    const { tr, doc } = view.state;
+    view.dispatch(tr.setMeta(findKey, { type: "current", current: next }).setSelection(TextSelection.create(doc, range.from, range.to)));
+  } else {
+    selectMatch(view, -1);
+  }
+  return { next, shown };
 }
 
 /** Make match `index` current, select it and scroll to it. -1 leaves no match
@@ -230,7 +250,7 @@ export function selectMatch(view: EditorView, index: number): FindCounts {
   if (index < 0 && !selection.empty) {
     view.dispatch(view.state.tr.setSelection(Selection.near(selection.$to)));
   } else if (next) {
-    selectCurrent(view, next);
+    scrollToCurrent(view, next);
   }
   return counts(next);
 }
@@ -251,9 +271,9 @@ export function replaceCurrent(
   // Search again and carry on with the match after the replacement, so the
   // next Replace does not go back to the first match.
   const tr = replaceText(view.state.tr, range.from, range.to, replacement);
-  view.dispatch(tr.setMeta(findKey, { type: "search", query, opts, from: tr.mapping.map(range.to), wrap: true }));
+  view.dispatch(tr.setMeta(findKey, { type: "search", query, opts, from: tr.mapping.map(range.to) }));
   const next = findKey.getState(view.state)!;
-  selectCurrent(view, next);
+  scrollToCurrent(view, next);
   return counts(next);
 }
 

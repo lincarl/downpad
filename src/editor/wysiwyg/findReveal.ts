@@ -127,9 +127,13 @@ export function revealMatch(view: EditorView, range: MatchRange): void {
   beforeScroll.get(view)?.();
   showBlockAt(view, range.from);
   if (revealCodeBlockMatch(view, range)) return;
+  revealSpan(view.dom, matchSpan(view, range));
+}
+
+function matchSpan(view: EditorView, range: MatchRange): Span {
   const start = view.coordsAtPos(range.from, 1);
   const end = view.coordsAtPos(range.to, -1);
-  revealSpan(view.dom, spanBetween(start, end, () => textBox(view.domAtPos(range.from), view.domAtPos(range.to))));
+  return spanBetween(start, end, () => textBox(view.domAtPos(range.from), view.domAtPos(range.to)));
 }
 
 /** A box in viewport pixels, such as a match's. */
@@ -199,14 +203,9 @@ const pagesWithRoom = new Set<HTMLElement>();
 export function revealSpan(inside: Element, span: Span, { sideways = true } = {}): void {
   // Sideways first, as that can move the span under the card.
   const dx = sideways ? centerSideways(inside, span.left, span.right) : 0;
-  const page = pageOf(inside);
-  if (!page) return;
-  const top = page.getBoundingClientRect().top + page.clientTop;
-  const bottom = top + page.clientHeight;
-  // A span that shares columns with the card shows below it, unless a very
-  // short page leaves no room for it there.
-  const card = cardOver(span.left - dx, span.right - dx);
-  const start = card && bottom - card.bottom >= span.bottom - span.top ? Math.max(top, card.bottom) : top;
+  const room = roomFor(inside, span, dx);
+  if (!room) return;
+  const { page, top, start, bottom } = room;
   if (span.top >= start && span.bottom <= bottom) return;
   const from = page.scrollTop;
   const target = from + (span.top + span.bottom) / 2 - (start + bottom) / 2;
@@ -219,6 +218,40 @@ export function revealSpan(inside: Element, span: Span, { sideways = true } = {}
   makeRoom(page, start - top + CARD_GAP);
   const shift = inside.getBoundingClientRect().top - before;
   page.scrollTop += target - from - scrolled + shift;
+}
+
+/** The page around `inside`, and from where to where it can show `span`, once
+ *  that has moved left by `dx`, clear of the find card. */
+function roomFor(inside: Element, span: Span, dx = 0): { page: HTMLElement; top: number; start: number; bottom: number } | null {
+  const page = pageOf(inside);
+  if (!page) return null;
+  const top = page.getBoundingClientRect().top + page.clientTop;
+  const bottom = top + page.clientHeight;
+  // A span that shares columns with the card shows below it, unless a very
+  // short page leaves no room for it there.
+  const card = cardOver(span.left - dx, span.right - dx);
+  const start = card && bottom - card.bottom >= span.bottom - span.top ? Math.max(top, card.bottom) : top;
+  return { page, top, start, bottom };
+}
+
+/** Where `span` is on the page around `inside`. A span that the page's edge
+ *  or the find card covers counts as above or below. */
+export function whereShown(inside: Element, span: Span): "above" | "shown" | "below" {
+  const room = roomFor(inside, span);
+  if (!room || span.bottom > room.bottom) return "below";
+  return span.top < room.start ? "above" : "shown";
+}
+
+/** Where a match is on the page (`whereShown`). One in a code block that has
+ *  not been drawn counts as below. */
+export function whereMatchShows(view: EditorView, range: MatchRange): "above" | "shown" | "below" {
+  const $from = view.state.doc.resolve(range.from);
+  if ($from.parent.type.spec.code) {
+    const cm = codeMirrorIn(view.nodeDOM($from.before()));
+    const span = cm && codeMirrorSpan(cm, range.from - $from.start(), range.to - $from.start());
+    return span ? whereShown(view.dom, span) : "below";
+  }
+  return whereShown(view.dom, matchSpan(view, range));
 }
 
 /** Give `page` at least `room` pixels above its first line. The pages' CSS
