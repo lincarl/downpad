@@ -150,7 +150,9 @@ export class ViewPlace {
       el.scrollTop === top || (measuring && (el.scrollHeight !== height || el.clientWidth !== width)));
   }
 
-  leave(area: HTMLElement, panes: Panes, layout: EditorLayout): Place | undefined {
+  /** Note the place of a tab that leaves `layout`. A file without a Document
+   *  view, not `pairs`, needs only its line. */
+  leave(area: HTMLElement, panes: Panes, layout: EditorLayout, pairs: boolean): Place | undefined {
     // Keep the original passage across a round trip. A shorter view can only
     // scroll to its end, and even an unclamped scroll rounds to whole pixels.
     let reading = this.unmoved() ? this.held?.reading : undefined;
@@ -164,7 +166,7 @@ export class ViewPlace {
       const { natural, above } = this.split.withoutSpace(side, scroll.top);
       const { doc, source } = panes;
       const height = heights(pane, side, before);
-      const alone = scroll.top && !(doc && source) ? { side, outline: pane.blocks.outline(true) ?? [] } : undefined;
+      const alone = pairs && scroll.top && !(doc && source) ? { side, outline: pane.blocks.outline(true) ?? [] } : undefined;
       const passage = alone ? betweenBlocks(natural, withChildren(alone.outline, side), height)
         : scroll.top && doc && source ? passageAt(natural, height, doc.blocks, source.blocks) : undefined;
       // Find can scroll the split's document pane alone. Otherwise keep the

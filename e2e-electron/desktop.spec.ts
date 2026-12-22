@@ -2907,6 +2907,26 @@ test("a file open only in Text keeps its place in a long last code block when an
   expect(Math.abs(offset)).toBeLessThanOrEqual(60);
 });
 
+test("a scrolled file with thousands of nested quotes can be left for another tab", async () => {
+  const deep = path.join(directory, "deep.md");
+  const other = path.join(directory, "map.md");
+  await writeFile(deep, "A line.\n\n".repeat(200) + ">".repeat(10_000) + " deep\n");
+  await writeFile(other, "# Map\n");
+  await launch(other);
+  await page.getByRole("radio", { name: "Text", exact: true }).click();
+  await chooseOpen(deep);
+  const raw = page.locator(".editor-pane-raw:not([hidden])");
+  await expect(raw).toContainText("A line.");
+  await raw.evaluate((el) => { el.scrollTop = 1500; });
+  await twoFrames();
+  await page.getByRole("tab", { name: /map\.md/ }).click();
+  await expect(raw).toContainText("# Map");
+  await page.getByRole("tab", { name: /deep\.md/ }).click();
+  await expect(raw).toContainText("A line.");
+  await twoFrames();
+  expect(await raw.evaluate((el) => el.scrollTop)).toBe(1500);
+});
+
 test("returning to Text through another tab keeps the line a shorter Document view could not reach", async () => {
   const file = path.join(directory, "sources.md");
   const other = path.join(directory, "notes.md");

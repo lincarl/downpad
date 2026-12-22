@@ -1196,7 +1196,8 @@ export class EditorHost implements FindController {
     const leaving = this.active();
     const switchingView = this.layout !== layout && !sourceOnly && !rebuild && !replaced;
     if (area && this.activeTabId && (switchingTab || switchingView)) {
-      const place = this.viewPlace.leave(area, this.viewPanes(this.activeTabId), this.layout);
+      const pairs = this.languageOf(this.activeTabId) === "markdown";
+      const place = this.viewPlace.leave(area, this.viewPanes(this.activeTabId), this.layout, pairs);
       if (place) this.tabPlaces.set(this.activeTabId, place);
     }
     const place = this.tabPlaces.get(id);

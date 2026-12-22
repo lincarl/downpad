@@ -97,8 +97,12 @@ function kindOf(state: EditorState, node: SyntaxNode): BlockKind | null {
   return KINDS[node.name] ?? null;
 }
 
+/** How deep blocks inside blocks are outlined. A file with thousands of nested
+ *  quotes would overflow the stack. */
+const MAX_DEPTH = 50;
+
 /** The blocks among the children of `parent`. */
-function blocksIn(state: EditorState, parent: SyntaxNode): OutlineBlock[] {
+function blocksIn(state: EditorState, parent: SyntaxNode, depth = 0): OutlineBlock[] {
   const blocks: OutlineBlock[] = [];
   for (let node = parent.firstChild; node; node = node.nextSibling) {
     const kind = kindOf(state, node);
@@ -107,7 +111,7 @@ function blocksIn(state: EditorState, parent: SyntaxNode): OutlineBlock[] {
       kind,
       at: state.doc.lineAt(node.from).from,
       key: sourceKey(state, node.from, node.to),
-      children: CONTAINERS.has(kind) ? blocksIn(state, node) : undefined,
+      children: CONTAINERS.has(kind) && depth < MAX_DEPTH ? blocksIn(state, node, depth + 1) : undefined,
     });
   }
   return blocks;
