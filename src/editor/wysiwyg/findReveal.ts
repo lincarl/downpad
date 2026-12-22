@@ -14,6 +14,7 @@ import { Decoration, EditorView as CodeMirror, ViewPlugin, type DecorationSet } 
 import type { EditorState, PluginView } from "@milkdown/kit/prose/state";
 import type { EditorView } from "@milkdown/kit/prose/view";
 import type { MatchRange } from "./findEngine";
+import { showBlockAt } from "./offscreenBlocks";
 
 /** The find plugin's matches as document positions, with the 0-based index of the current one. */
 interface Matches {
@@ -92,7 +93,7 @@ export function codeBlockMatchesView(
 }
 
 /** The CodeMirror editor inside a code block's DOM, if Crepe has drawn it. */
-function codeMirrorIn(block: Node | null): CodeMirror | null {
+export function codeMirrorIn(block: Node | null): CodeMirror | null {
   const dom = block instanceof HTMLElement ? block.querySelector(".cm-editor") : null;
   return dom instanceof HTMLElement ? CodeMirror.findFromDOM(dom) : null;
 }
@@ -124,6 +125,7 @@ function showCodeBlockMatches(view: EditorView, matches: Matches | undefined): v
 export function revealMatch(view: EditorView, range: MatchRange): void {
   awaitingEditor.delete(view);
   beforeScroll.get(view)?.();
+  showBlockAt(view, range.from);
   if (revealCodeBlockMatch(view, range)) return;
   const start = view.coordsAtPos(range.from, 1);
   const end = view.coordsAtPos(range.to, -1);

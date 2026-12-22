@@ -22,3 +22,25 @@ if (typeof globalThis.ResizeObserver === "undefined") {
     disconnect(): void {}
   };
 }
+
+// jsdom has no IntersectionObserver either, and no Web Animations. The document
+// view watches which of its large blocks are near the screen and styles the
+// others with animations (offscreenBlocks.ts), so every test that builds the
+// real editor needs both. This observer never calls back.
+if (typeof globalThis.IntersectionObserver === "undefined") {
+  globalThis.IntersectionObserver = class {
+    readonly root = null;
+    readonly rootMargin = "";
+    readonly scrollMargin = "";
+    readonly thresholds = [];
+    observe(): void {}
+    unobserve(): void {}
+    disconnect(): void {}
+    takeRecords(): IntersectionObserverEntry[] {
+      return [];
+    }
+  };
+}
+if (typeof Element !== "undefined" && typeof Element.prototype.animate !== "function") {
+  Element.prototype.animate = () => ({ cancel() {} }) as Animation;
+}

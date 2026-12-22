@@ -23,6 +23,7 @@ import { $prose } from "@milkdown/kit/utils";
 import { Plugin, Selection, type EditorState, type PluginSpec, type Transaction } from "@milkdown/kit/prose/state";
 import { closeHistory } from "@milkdown/kit/prose/history";
 import { dropIndicatorPlugin } from "@milkdown/kit/plugin/cursor";
+import { listener } from "@milkdown/kit/plugin/listener";
 import type { EditorView } from "@milkdown/kit/prose/view";
 import { EditorView as CodeMirrorView } from "@codemirror/view";
 import { createElement } from "react";
@@ -46,6 +47,7 @@ import { renderMermaidPreview } from "./mermaid";
 import { imageBlockFeatureConfig, missingImages, type ViewRef } from "./imageView";
 import { imageBlockAltSchema, imageBlockAltView } from "./imageBlockAlt";
 import { endPastAtoms } from "./lineEnd";
+import { pageKeys } from "./pageKeys";
 import { tightListItemJoin, tightListItemSchema } from "./tightListItems";
 import { imageContextMenuPlugin } from "./imageContextMenu";
 import { codeBlockMetaSchema } from "./codeBlockMeta";
@@ -79,6 +81,7 @@ import { decidedDoc, decideTypedMark, mathDelimiters } from "./mathDelimiters";
 import { linkEdges } from "./linkEdges";
 import { excludeCodeBlockSpellcheck, excludeInlineCodeSpellcheck } from "./spellcheck";
 import { docAlignedPane, rowSpacing } from "./rowAlignment";
+import { offscreenBlocks } from "./offscreenBlocks";
 import type { AlignedPane } from "../splitAlign";
 import { documentSpelling } from "./liveSpelling";
 import {
@@ -338,6 +341,7 @@ export class WysiwygEditor {
     // the line, and a selection from right after a line break keeps its
     // anchor there.
     this.crepe.editor.use(endPastAtoms);
+    this.crepe.editor.use(pageKeys);
     // Keep fence info after the language, such as title="server.js". Must follow
     // the LaTeX feature so this node spec replaces Crepe's.
     this.crepe.editor.use(codeBlockMetaSchema);
@@ -388,6 +392,7 @@ export class WysiwygEditor {
     // Blank space above blocks that lines them up with the Markdown pane in
     // the split (splitAlign.ts).
     this.crepe.editor.use(rowSpacing);
+    this.crepe.editor.use(offscreenBlocks);
     // Report document edits once typing pauses. Downpad keeps its own timer
     // rather than Milkdown's listener plugin, which compares against the
     // document it last reported itself. After `reportPendingChange`, an undo back
@@ -435,8 +440,10 @@ export class WysiwygEditor {
       // on Tab that Markdown saves as `&#x20;`. Lists, tables and code blocks
       // have their own Tab keys. Also drop Crepe's drop indicator plugin, whose
       // line Downpad draws itself (`dropLine`), and whose drops `dropAtEdge`
-      // puts in. Its state and the element that draws its line stay.
-      createPromise = crepe.editor.remove([indentPlugin, dropIndicatorPlugin]).then(() => crepe.create()).then(() => undefined);
+      // puts in. Its state and the element that draws its line stay. And drop
+      // the listener plugin, which Downpad does not use and which writes the
+      // whole document as Markdown while the editor starts.
+      createPromise = crepe.editor.remove([indentPlugin, dropIndicatorPlugin, listener]).then(() => crepe.create()).then(() => undefined);
       this.createPromise = createPromise;
       await createPromise;
     } catch (err) {

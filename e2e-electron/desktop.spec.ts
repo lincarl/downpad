@@ -1422,18 +1422,35 @@ test("Ctrl or Cmd+click and double-click on either half of an inline image follo
 });
 
 /** The point `fraction` of the way across the character at `index` of the
- *  first text node in the document view that reads `text`. A negative
- *  `index` counts from the end. */
+ *  first text in the document view that reads `text`, up to where formatting
+ *  or the block starts and ends. A negative `index` counts from the end. */
 function pointOn(text: string, index: number, fraction: number): Promise<{ x: number; y: number }> {
   return page.locator(".milkdown .ProseMirror").evaluate((element, [text, index, fraction]) => {
-    const walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT, (node) => (node.textContent === text ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_SKIP));
-    const node = walker.nextNode()!;
-    const start = index < 0 ? text.length + index : index;
-    const range = document.createRange();
-    range.setStart(node, start);
-    range.setEnd(node, start + 1);
-    const box = range.getBoundingClientRect();
-    return { x: box.left + box.width * fraction, y: box.top + box.height / 2 };
+    // The spelling check wraps a word it marks in a span, at any time after
+    // an edit, so text without formatting is not always one text node.
+    const isMark = (node: Node | null): node is Element => node instanceof Element && node.matches(".md-spelling-error");
+    const walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT);
+    while (walker.nextNode()) {
+      const first = isMark(walker.currentNode.parentNode) ? walker.currentNode.parentNode : walker.currentNode;
+      if (first.previousSibling instanceof Text || isMark(first.previousSibling)) continue;
+      const parts: Text[] = [];
+      for (let node: Node | null = first; node instanceof Text || isMark(node); node = node.nextSibling) {
+        parts.push((isMark(node) ? node.firstChild : node) as Text);
+      }
+      if (parts.map((part) => part.data).join("") !== text) continue;
+      let start = index < 0 ? text.length + index : index;
+      for (const part of parts) {
+        if (start < part.length) {
+          const range = document.createRange();
+          range.setStart(part, start);
+          range.setEnd(part, start + 1);
+          const box = range.getBoundingClientRect();
+          return { x: box.left + box.width * fraction, y: box.top + box.height / 2 };
+        }
+        start -= part.length;
+      }
+    }
+    throw new Error(`No text in the document view reads "${text}" with a character at ${index}.`);
   }, [text, index, fraction] as const);
 }
 
@@ -1447,7 +1464,7 @@ async function clickOn(text: string, index: number, fraction: number): Promise<v
   await page.evaluate(() => document.dispatchEvent(new Event("selectionchange")));
 }
 
-/** Select the first text node that reads `text` from its end with the
+/** Select the first text that reads `text` from its end with the
  *  keyboard, as a double-click on Windows would also select a space after
  *  it. ProseMirror reads a selection when the browser reports it, which can
  *  come after a key pressed right away, so this has it read it now. */
@@ -2461,15 +2478,23 @@ test("frontmatter starts collapsed and keyboard toggles keep their state across 
 });
 
 /** The point `fraction` of the way across the character at `index` of the
- *  first text in `element`. */
+ *  text in `element`, also when formatting or spelling marks split it. */
 function pointInText(element: Locator, index: number, fraction: number): Promise<{ x: number; y: number }> {
   return element.evaluate((element, [index, fraction]) => {
-    const node = document.createTreeWalker(element, NodeFilter.SHOW_TEXT).nextNode()!;
-    const range = document.createRange();
-    range.setStart(node, index);
-    range.setEnd(node, index + 1);
-    const box = range.getBoundingClientRect();
-    return { x: box.left + box.width * fraction, y: box.top + box.height / 2 };
+    const walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT);
+    let start = index;
+    while (walker.nextNode()) {
+      const node = walker.currentNode as Text;
+      if (start < node.length) {
+        const range = document.createRange();
+        range.setStart(node, start);
+        range.setEnd(node, start + 1);
+        const box = range.getBoundingClientRect();
+        return { x: box.left + box.width * fraction, y: box.top + box.height / 2 };
+      }
+      start -= node.length;
+    }
+    throw new Error(`The text "${element.textContent}" has no character at ${index}.`);
   }, [index, fraction] as const);
 }
 
@@ -2746,6 +2771,84 @@ test("after a press or drag on the block handle from anywhere, the next key repl
   await expect.poll(() => readFile(file, "utf8")).toBe(["B", "First.", code("alpha"), "A", "C", "D", "Last line."].join("\n\n") + "\n");
 });
 
+/** The most elements that Chromium restyled in one pass during `action` and
+ *  the two frames after it. */
+async function restyledBy(action: () => Promise<unknown>): Promise<number> {
+  const session = await page.context().newCDPSession(page);
+  let most = 0;
+  session.on("Tracing.dataCollected", ({ value }) => {
+    // Playwright types every field of a trace event as a string.
+    for (const event of value as unknown as { name: string; args?: { elementCount?: number } }[]) {
+      if (event.name === "UpdateLayoutTree") most = Math.max(most, event.args?.elementCount ?? 0);
+    }
+  });
+  await session.send("Tracing.start", { transferMode: "ReportEvents", traceConfig: { includedCategories: ["devtools.timeline"], excludedCategories: ["*"] } });
+  await action();
+  await twoFrames();
+  const complete = new Promise((resolve) => session.once("Tracing.tracingComplete", resolve));
+  await session.send("Tracing.end");
+  await complete;
+  await session.detach();
+  return most;
+}
+
+test("clicks, keys, selections and focus changes restyle only a part of the document", async () => {
+  // Each of these restyled every element, which froze a large document for
+  // seconds, so the test counts elements rather than time.
+  // The first spelling check draws all its marks at once, whenever the
+  // dictionary is ready. That can fall inside any of the measured actions and
+  // restyles as many elements as a freeze does.
+  await writeFile(path.join(directory, "profile", "settings.toml"), "hasSeenWelcome = true\nhasCheckedDefaultHandler = true\nspellCheckEnabled = false\n");
+  const file = path.join(directory, "restyle.md");
+  const rows = Array.from({ length: 80 }, (_, row) => `| a${row} | b${row} | c${row} |`);
+  await writeFile(file, ["First line.", "Second line.", ["| A | B | C |", "| --- | --- | --- |", ...rows].join("\n")].join("\n\n") + "\n");
+  await launch(file);
+  const documentView = page.locator(".milkdown .ProseMirror");
+  await expect(documentView.locator("tr")).toHaveCount(81);
+  const all = await documentView.evaluate((element) => element.querySelectorAll("*").length);
+  const paragraph = documentView.locator("p", { hasText: "First line." });
+  const first = await centerOf(paragraph);
+  const second = await centerOf(documentView.locator("p", { hasText: "Second line." }));
+  const cell = (text: string) => centerOf(documentView.locator("td", { hasText: new RegExp(`^${text}$`) }));
+  const from = await cell("a1");
+  const to = await cell("b2");
+  const handle = page.locator(".milkdown-block-handle[data-show=true] .operation-item").last();
+  const restyled: Record<string, number> = {};
+  const measure = async (name: string, action: () => Promise<unknown>) => { restyled[name] = await restyledBy(action); };
+
+  await measure("click", () => page.mouse.click(first.x, first.y));
+  await measure("first key", () => page.keyboard.press("ArrowLeft"));
+  await measure("typing", () => page.keyboard.type("x"));
+  await measure("Enter", () => page.keyboard.press("Enter"));
+  await measure("Backspace", () => page.keyboard.press("Backspace"));
+  await expect(documentView.locator(":scope > p").nth(1)).toHaveText("Second line.");
+  await page.mouse.move(second.x, second.y, { steps: 4 });
+  await expect.poll(async () => Math.abs((await centerOf(handle)).y - second.y) < 8).toBe(true);
+  const grip = await centerOf(handle);
+  await measure("block selection", () => page.mouse.click(grip.x, grip.y));
+  await expect(documentView.locator(".ProseMirror-selectednode")).toHaveText("Second line.");
+  await measure("click in a cell", () => page.mouse.click(from.x, from.y));
+  await measure("cell selection", async () => {
+    await page.mouse.move(from.x, from.y);
+    await page.mouse.down();
+    await page.mouse.move(to.x, to.y, { steps: 4 });
+    await page.mouse.up();
+  });
+  await expect(documentView.locator(".selectedCell")).toHaveCount(4);
+  await measure("click after a cell selection", () => page.mouse.click(first.x, first.y));
+  await expect(documentView.locator(".selectedCell")).toHaveCount(0);
+  await measure("focus leaves", () => page.keyboard.press("ControlOrMeta+f"));
+  await expect(documentView).not.toBeFocused();
+  await expect(documentView.locator(".prosemirror-virtual-cursor")).toBeHidden();
+  await measure("focus returns", () => page.mouse.click(first.x, first.y));
+  await expect(documentView).toBeFocused();
+  await expect(documentView.locator(".prosemirror-virtual-cursor")).toBeVisible();
+
+  const whole = await restyledBy(() => documentView.evaluate((element) => { element.style.letterSpacing = "1px"; }));
+  expect(whole).toBeGreaterThanOrEqual(all);
+  expect(Object.entries(restyled).filter(([, count]) => count > all / 2)).toEqual([]);
+});
+
 test("the block handle hides when the document changes width, so a click on a bullet or a task's box right after a switch of view reaches it", async () => {
   const file = path.join(directory, "block-handle-resize.md");
   // Headings around the lists are taller in the document than their Markdown
@@ -2930,24 +3033,28 @@ async function besideX(side: "left" | "right"): Promise<number> {
   return side === "left" ? view.x + padding - 8 : view.x + view.width - 10;
 }
 
-/** The first text node in `target`, as its text and the offsets where each
- *  of its display lines starts and ends, with the middle of each line's
- *  height. */
+/** The text in `target` and the offsets where each of its display lines
+ *  starts and ends, with the middle of each line's height. */
 function textLines(target: Locator): Promise<{ text: string; lines: { start: number; end: number; y: number }[] }> {
   return target.evaluate((element) => {
-    const node = document.createTreeWalker(element, NodeFilter.SHOW_TEXT).nextNode()!;
-    const text = node.textContent!;
+    const walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT);
     const range = document.createRange();
     const lines: { start: number; end: number; y: number }[] = [];
-    for (let index = 0; index < text.length; index++) {
-      range.setStart(node, index);
-      range.setEnd(node, index + 1);
-      const box = range.getClientRects()[0];
-      if (!box) continue;
-      const y = box.top + box.height / 2;
-      const line = lines.at(-1);
-      if (line && Math.abs(line.y - y) < box.height / 2) line.end = index + 1;
-      else lines.push({ start: index, end: index + 1, y });
+    let text = "";
+    while (walker.nextNode()) {
+      const node = walker.currentNode as Text;
+      for (let index = 0; index < node.length; index++) {
+        range.setStart(node, index);
+        range.setEnd(node, index + 1);
+        const box = range.getClientRects()[0];
+        if (!box) continue;
+        const y = box.top + box.height / 2;
+        const line = lines.at(-1);
+        const start = text.length + index;
+        if (line && Math.abs(line.y - y) < box.height / 2) line.end = start + 1;
+        else lines.push({ start, end: start + 1, y });
+      }
+      text += node.data;
     }
     return { text, lines };
   });
@@ -3013,13 +3120,7 @@ test("a drag from the document's side padding selects to the line beside or unde
   // another, and one into the text to the pointer.
   await drag(right, lines.lines[1]!.y, { x: right, y: lines.lines[3]!.y });
   expect(flat(await selected())).toBe(flat(lines.text.slice(lines.lines[1]!.end, lines.lines[3]!.end)));
-  const into = await quote.evaluate((element, offset) => {
-    const range = document.createRange();
-    range.setStart(element.firstChild!, offset);
-    range.setEnd(element.firstChild!, offset + 1);
-    const box = range.getBoundingClientRect();
-    return { x: box.left + box.width * 0.25, y: box.top + box.height / 2 };
-  }, lines.lines[5]!.start + 3);
+  const into = await pointInText(quote, lines.lines[5]!.start + 3, 0.25);
   await drag(right, lines.lines[2]!.y, into);
   expect(flat(await selected())).toBe(flat(lines.text.slice(lines.lines[2]!.end, lines.lines[5]!.start + 3)));
   // Beside a table row, the lines of its last cell.
@@ -3316,14 +3417,7 @@ test("Shift+click below the end of the document with an image or table cells sel
 /** The point `fraction` of the way across the character at `index` of the
  *  split's Markdown pane's line that reads `text`. */
 function pointInMarkdown(text: string, index: number, fraction: number): Promise<{ x: number; y: number }> {
-  return page.locator(".editor-pane-raw .cm-line").filter({ hasText: new RegExp(`^${text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`) }).evaluate((line, [index, fraction]) => {
-    const node = document.createTreeWalker(line, NodeFilter.SHOW_TEXT).nextNode()!;
-    const range = document.createRange();
-    range.setStart(node, index);
-    range.setEnd(node, index + 1);
-    const box = range.getBoundingClientRect();
-    return { x: box.left + box.width * fraction, y: box.top + box.height / 2 };
-  }, [index, fraction] as const);
+  return pointInText(page.locator(".editor-pane-raw .cm-line").filter({ hasText: new RegExp(`^${text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`) }), index, fraction);
 }
 
 test("a press on a line number puts the cursor at the start of its line in a code block and the Markdown pane, and Shift+click from the document into the Markdown pane puts it at the click", async () => {

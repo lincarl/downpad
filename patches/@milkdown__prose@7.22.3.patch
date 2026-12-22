@@ -1,0 +1,18 @@
+diff --git a/lib/style/prosemirror.css b/lib/style/prosemirror.css
+index 45c081e59b4ebfd8a3d9aab341619ae58b4e002e..8aec4af8b5c610842a271dbeaf5b931d083d191c 100644
+--- a/lib/style/prosemirror.css
++++ b/lib/style/prosemirror.css
+@@ -19,8 +19,11 @@
+   position: relative;
+ }
+ 
+-.ProseMirror-hideselection *::selection { background: transparent; }
+-.ProseMirror-hideselection *::-moz-selection { background: transparent; }
++/* Downpad patch: ProseMirror also hid the text selection here, with
++   `.ProseMirror-hideselection *::selection`. That rule matches every element,
++   so Chromium restyled the whole document each time a block or table cells
++   were selected or deselected, which froze a large document for seconds.
++   Crepe's own styles hide the selection inside selected blocks and cells. */
+ .ProseMirror-hideselection { caret-color: transparent; }
+ 
+ /* See https://code.haverbeke.berlin/prosemirror/prosemirror/issues/1421#issuecomment-1759320191 */

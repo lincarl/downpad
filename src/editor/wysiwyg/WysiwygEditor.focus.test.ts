@@ -266,9 +266,9 @@ describe("a selected block that the page moves to the start of the document", ()
     expect(view.state.selection).toBeInstanceOf(NodeSelection);
   });
 
-  it("takes a move after a key the browser handles, such as Page Up", async () => {
+  it("takes a move after a key the browser handles, such as Ctrl+Home", async () => {
     const { view, start } = await selectImage();
-    keydown(view, "PageUp", 33);
+    keydown(view, "Home", 36, { ctrlKey: true });
     await moveToStart(start);
     expect(view.state.selection).toBeInstanceOf(TextSelection);
     expect(view.state.selection.from).toBe(1);
@@ -276,8 +276,8 @@ describe("a selected block that the page moves to the start of the document", ()
 
   it("takes such a move before text that comes without a key, and leaves the block", async () => {
     const { view, start } = await selectImage();
-    keydown(view, "PageUp", 33);
-    // The text comes before Chromium reports the move of Page Up.
+    keydown(view, "Home", 36, { ctrlKey: true });
+    // The text comes before Chromium reports the move of Ctrl+Home.
     document.getSelection()!.collapse(start, 0);
     const input = new InputEvent("beforeinput", { inputType: "insertText", data: "漢", bubbles: true, cancelable: true });
     view.dom.dispatchEvent(input);
@@ -289,7 +289,7 @@ describe("a selected block that the page moves to the start of the document", ()
 
   it("takes such a move before a composition, and leaves the block", async () => {
     const { view, start } = await selectImage();
-    keydown(view, "PageUp", 33);
+    keydown(view, "Home", 36, { ctrlKey: true });
     document.getSelection()!.collapse(start, 0);
     view.dom.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true }));
     expect(view.state.selection).toBeInstanceOf(TextSelection);

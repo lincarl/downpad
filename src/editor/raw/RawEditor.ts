@@ -19,6 +19,7 @@ import {
 } from "@codemirror/search";
 import { base64Collapse, dropOutsidePayload, inBase64Payload, paragraphPlace } from "./base64Collapse";
 import { differingRuns, type Run } from "../differingRuns";
+import { codeMirrorPages } from "../codeMirrorPages";
 import { codeMirrorPresses } from "../codeMirrorPresses";
 import { specialDashHighlight } from "./specialDash";
 import { markdownSource, sourceHighlightStyle, sourceViewStyle } from "./markdownSource";
@@ -426,6 +427,7 @@ export class RawEditor {
       state: EditorState.create({
         doc: initial,
         extensions: [
+          codeMirrorPages(),
           basicSetup,
           this.languageSupport.of(languageExtensions(this.language)),
           sourceViewStyle(),

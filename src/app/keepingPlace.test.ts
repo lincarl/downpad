@@ -1,8 +1,11 @@
 // @vitest-environment jsdom
+import { Schema } from "@milkdown/kit/prose/model";
 import { describe, expect, it } from "vitest";
-import { blankDoc } from "../state/types";
+import { WysiwygEditor } from "../editor/wysiwyg/WysiwygEditor";
+import { DEFAULT_SETTINGS } from "../settings/defaults";
+import { blankDoc, serializerStyleFromSettings } from "../state/types";
 import { createAppStore } from "./createAppStore";
-import { capturePlace, keepingPlace, PlacesBehindRecent, restorePlace } from "./keepingPlace";
+import { capturePlace, heldBlock, keepingPlace, PlacesBehindRecent, restorePlace, shownBlock } from "./keepingPlace";
 
 /** An editor area with a document pane and a Markdown pane, scrolled. */
 function area(): { editorArea: HTMLElement; wysiwyg: HTMLElement; raw: HTMLElement } {
@@ -35,7 +38,7 @@ describe("a document's place", () => {
   it("is taken from the area and its panes, and put back onto the panes shown later", () => {
     const { editorArea } = area();
     const place = capturePlace(editorArea);
-    expect([...place]).toEqual([["area", 10], ["wysiwyg", 200], ["raw", 300]]);
+    expect([...place.tops]).toEqual([["area", 10], ["wysiwyg", 200], ["raw", 300]]);
     const built = rebuild(editorArea);
     restorePlace(editorArea, place);
     expect([editorArea.scrollTop, built.wysiwyg.scrollTop, built.raw.scrollTop]).toEqual([10, 200, 300]);
@@ -45,7 +48,7 @@ describe("a document's place", () => {
     const { editorArea, raw } = area();
     raw.hidden = true;
     const place = capturePlace(editorArea);
-    expect([...place.keys()]).toEqual(["area", "wysiwyg"]);
+    expect([...place.tops.keys()]).toEqual(["area", "wysiwyg"]);
     raw.hidden = false;
     raw.scrollTop = 40;
     restorePlace(editorArea, place);
@@ -60,6 +63,107 @@ describe("a document's place", () => {
     wysiwyg.scrollTop = 0;
     restorePlace(editorArea, place);
     expect([wysiwyg.scrollTop, raw.scrollTop]).toEqual([200, 40]);
+  });
+});
+
+describe("the block a reloaded document is held by", () => {
+  const schema = new Schema({ nodes: {
+    doc: { content: "block+" }, text: {}, paragraph: { group: "block", content: "text*" }, hr: { group: "block" },
+    image: { group: "block", attrs: { src: {} } },
+  } });
+  /** A document of a paragraph for each text, a rule for each dash and an image
+   *  for each name of a picture. */
+  const doc = (blocks: Iterable<string>) => schema.node("doc", null, [...blocks].map((block) =>
+    block === "-" ? schema.node("hr")
+    : block.endsWith(".png") ? schema.node("image", { src: block })
+    : schema.node("paragraph", null, [schema.text(block)])));
+  /** Where `after` is held when the blocks of `before` at `indexes` show, the
+   *  first of them from 50px above the top and each 100px tall. */
+  const held = (before: Iterable<string>, after: Iterable<string>, ...indexes: number[]) =>
+    heldBlock(indexes.map((index, nth) => shownBlock(doc(before), index, nth * 100 - 50)), doc(after));
+
+  it("is the one at the top, wherever changes elsewhere moved it", () => {
+    expect(held("abcdef", "abcdef", 2, 3)).toEqual({ index: 2, offset: -50 });
+    expect(held("abcdef", "xyabcdez", 2, 3)).toEqual({ index: 4, offset: -50 });
+    expect(held("abcdef", "bcdef", 2, 3)).toEqual({ index: 1, offset: -50 });
+  });
+
+  it("is the one at the top although blocks went in right below or above it", () => {
+    expect(held("atbcd", "atxyzbcd", 1, 2, 3)).toEqual({ index: 1, offset: -50 });
+    expect(held("atbcd", "axyztbcd", 1, 2, 3)).toEqual({ index: 4, offset: -50 });
+    expect(held("atbcd", "axtybcd", 1, 2, 3)).toEqual({ index: 2, offset: -50 });
+  });
+
+  it("is the same one of blocks that look alike", () => {
+    expect(held("a-b-c-d", "a-x-b-c-d", 3)).toEqual({ index: 5, offset: -50 });
+    expect(held("atbtctd", "atxtbtctd", 3)).toEqual({ index: 5, offset: -50 });
+  });
+
+  it("is the next block on screen when the one at the top changed", () => {
+    expect(held("abcdef", "axcdef", 1, 2, 3)).toEqual({ index: 2, offset: 50 });
+  });
+
+  describe("in a changelog that repeats its headings", () => {
+    const version = (name: string) => [`## ${name}`, "### Added", `added ${name}`, "### Fixed", `fixed ${name}`];
+    const changelog = ["5.0", "4.0", "3.0", "2.0", "1.0"].flatMap(version);
+    /** The changelog with other blocks in place of `count` blocks from `at`. */
+    const changed = (at: number, count: number, ...blocks: string[]) => [...changelog.slice(0, at), ...blocks, ...changelog.slice(at + count)];
+    /** From the heading Fixed of 3.0 to the heading Added of 2.0. */
+    const onScreen = [13, 14, 15, 16];
+
+    it("is the paragraph below a renamed heading, not the same heading of another version", () => {
+      expect(held(changelog, changed(13, 1, "### Bug fixes"), ...onScreen)).toEqual({ index: 14, offset: 50 });
+    });
+
+    it("is the version below a removed heading and paragraph", () => {
+      expect(held(changelog, changed(13, 2), ...onScreen)).toEqual({ index: 13, offset: 150 });
+    });
+
+    it("is the version below a heading with changes on both sides, also when a version went in at the top", () => {
+      const after = [...version("6.0"), ...changed(12, 3, "added more", "### Fixed", "fixed more")];
+      expect(held(changelog, after, ...onScreen)).toEqual({ index: 20, offset: 150 });
+    });
+  });
+
+  it("is an image at the top although the text on both sides of it changed", () => {
+    expect(held(["a", "intro", "diagram.png", "b", "c"], ["a", "new intro", "diagram.png", "x", "y", "b", "c"], 2, 3, 4)).toEqual({ index: 2, offset: -50 });
+    expect(held(["a", "intro", "diagram.png", "b"], ["a", "new intro", "other.png", "x", "b"], 2, 3)).toEqual({ index: 4, offset: 50 });
+  });
+
+  it("is the changed block when nothing else is on screen, also when blocks went in above it", () => {
+    expect(held("abcdef", "abxdef", 2)).toEqual({ index: 2, offset: -50 });
+    expect(held("abcdef", "yzabxdef", 2)).toEqual({ index: 4, offset: -50 });
+  });
+
+  it("is a block that is there when little of the document is left", () => {
+    expect(held("abcdef", "x", 4)).toEqual({ index: 0, offset: -50 });
+  });
+});
+
+describe("a place in the document view", () => {
+  it("keeps the text of the blocks on screen and beside them, not of the whole document", { timeout: 60_000 }, async () => {
+    const { editorArea, wysiwyg } = area();
+    document.body.append(editorArea);
+    editorArea.className = "editor-area";
+    wysiwyg.replaceChildren();
+    const editor = new WysiwygEditor();
+    await editor.mount(wysiwyg, "far above\n\nabove\n\non screen\n\nbelow\n\nfar below\n", { onChange: () => {} }, serializerStyleFromSettings(DEFAULT_SETTINGS), {
+      getSettings: () => DEFAULT_SETTINGS,
+      getFilePath: () => null,
+      requestSave: async () => false,
+    });
+    try {
+      editorArea.getBoundingClientRect = () => new DOMRect(0, 0, 800, 500);
+      [...wysiwyg.querySelectorAll("p")].forEach((block, index) => {
+        block.getBoundingClientRect = () => new DOMRect(0, (index - 2) * 600, 800, 600);
+      });
+      const kept = JSON.stringify(capturePlace(editorArea));
+      expect(kept).toContain("on screen");
+      expect(kept).not.toContain("far ");
+    } finally {
+      await editor.destroy();
+      editorArea.remove();
+    }
   });
 });
 
