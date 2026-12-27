@@ -39,6 +39,9 @@ the candidate. This also catches incorrect numeric Windows executable versions
 even when the PR artifact uses `0.0.0`.
 Fixtures use the application's release-version script from the PR head.
 Older branches must include the numeric-version fix to pass these checks.
+CI skips compression only for the three synthetic MSI packages (`0.0.1`,
+`0.0.2-rc1`, and `0.0.2-rc2`). The fresh install test still runs against the
+normally compressed release installer.
 
 A close-refusal scenario uses small test windows named `Downpad.exe` and
 `md-easy.exe`, one at a time. Each records the installer's close request and
