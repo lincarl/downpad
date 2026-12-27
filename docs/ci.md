@@ -5,10 +5,10 @@ GitHub runs builds and tests automatically when a pull request opens, reopens,
 receives a commit, or becomes ready for review.
 
 The required `reviewed-ci` Actions check passes only when source preparation and
-both platform builds succeed. A failed, cancelled, or skipped build cannot pass
-it. Merge only after this check passes on the current revision and every review
-conversation is resolved. No GitHub reviewer result or manual CI request is
-required for normal pull requests.
+all ten Linux and Windows jobs succeed. A failed, cancelled, or skipped build
+cannot pass it. Merge only after this check passes on the current revision and
+every review conversation is resolved. No GitHub reviewer result or manual CI
+request is required for normal pull requests.
 
 ## Build revisions and retries
 
@@ -18,12 +18,22 @@ branches do not need to contain those files. Build jobs check out these controls
 under `dev-temp/workflow-controls`, keeping the application source and its pnpm
 version pinned to the PR head.
 Build jobs have read-only permissions and do not retain checkout credentials.
-They run the application checks, tests, desktop build, desktop tests, and
-installer packaging for Linux and Windows.
 
-Windows also drives the MSI wizard through its final **Run Downpad** checkbox,
-checks the installed files and registration, waits for the application window,
-and uninstalls the test copy. After Next or Install, the driver clicks nothing
+Linux and Windows each run five jobs in parallel. A failure in one job leaves
+the others running.
+
+- The installer job (`Linux` or `Windows`) builds the app, packages the
+  installers and uploads them. All Windows installer (MSI) scenarios run on
+  that same Windows runner before upload.
+- The checks job runs `pnpm check` and `pnpm test`.
+- Three desktop jobs each build the app and run a share of the Electron
+  tests. Playwright splits individual tests across the three jobs, including
+  tests from the same file. Each runner uses one worker so only one test at a
+  time controls its desktop. Linux uses a virtual display (Xvfb).
+
+The Windows installer job drives the MSI wizard through its final **Run Downpad**
+checkbox, checks the installed files and registration, waits for the application
+window, and uninstalls the test copy. After Next or Install, the driver clicks nothing
 until that dialog closes, because its controls can disappear between a read and
 a click, and the next dialog can appear before the old one closes. It still
 checks every window for installer errors, rejects font-style lookup failures
@@ -106,15 +116,16 @@ If the runner stops responding or the whole job is terminated, the active
 scenario's diagnostics may be lost. Checkpoints already uploaded remain
 available even when a later scenario stalls.
 
-If Windows reaches the job deadline despite those safeguards, a recovery workflow can
-retry Windows and its dependent jobs once on a fresh runner. This applies to
+If one Windows job reaches its deadline and every other build job succeeds,
+a recovery workflow can retry that job and its dependents once on fresh
+runners. This applies to
 the first attempt of a `main` push, a release-tag push, or a pull request from
 this repository whose head is still current. Tags must still point to the
 tested commit on `main`. Forks, closed or outdated pull requests, arbitrary
 branch pushes, and manual workflow dispatches do not qualify.
 
-GitHub must confirm that Windows exceeded its job deadline, with no failed
-Windows test step and no unrelated job failure. A pull request's `reviewed-ci`
+GitHub must confirm the timeout, with no failed or cancelled step in that
+job and no unrelated job failure. A pull request's `reviewed-ci`
 failure caused by the cancelled Windows job does not prevent recovery. Actual
 test failures, manual cancellations without the timeout annotation, and second
 attempts remain failures. The helper rechecks the source and current attempt
@@ -134,8 +145,11 @@ A new PR commit cancels obsolete builds for that pull request and replaces queue
 intermediate revisions. A successful build of the same commit and application
 version can supply retained installers to a repeated run. PR retries reuse only
 successful builds from the same repository's PR branches. Main and release
-builds reuse only successful default-branch push builds. Missing or expired
-artifacts cause a fresh build. Artifacts remain available for 30 days.
+builds reuse only successful default-branch push builds. Each job independently
+checks for valid installers for its platform and skips its work on a match.
+Only the installer jobs upload those files to the new run. Missing, invalid or
+expired artifacts cause the job to run normally. Artifacts remain available for
+30 days.
 
 Use GitHub Actions to rerun failed jobs after checking the failure. A maintainer
 can also dispatch the workflow from the PR's current branch with `pr_number` and
@@ -168,10 +182,10 @@ script, the compatibility step publishes no legacy status. The native
 ## Main builds and releases
 
 Every push to `main` keeps its own build. Before building, the run tags its
-commit as the next release candidate and builds that version. When both
-platform builds succeed, it publishes the candidate as a GitHub prerelease.
-Pushed version tags publish a candidate or a stable release after both platform
-builds succeed. Pull request builds cannot publish releases. A regular manual
+commit as the next release candidate and builds that version. When all ten
+jobs succeed, it publishes the candidate as a GitHub prerelease.
+Pushed version tags publish a candidate or a stable release after the same
+jobs succeed. Pull request builds cannot publish releases. A regular manual
 build must select `main` or a version tag. Its optional version override applies
 only to that run, and manual builds publish nothing.
 

@@ -31,6 +31,20 @@ async function readPages(request, route, field) {
   }
 }
 
+function timedOutWindowsJob(jobs) {
+  const builds = jobs.filter((job) => /^(Linux|Windows)\b/.test(job.name));
+  const suffixes = builds.length === 2 ? [""] : ["", " checks", " desktop 1/3", " desktop 2/3", " desktop 3/3"];
+  const expected = new Set(suffixes.flatMap((suffix) => [`Linux${suffix}`, `Windows${suffix}`]));
+  let timeout;
+  for (const job of builds) {
+    if (!expected.delete(job.name) || job.status !== "completed") return;
+    if (job.conclusion === "success") continue;
+    if (timeout || !job.name.startsWith("Windows") || !["cancelled", "timed_out"].includes(job.conclusion)) return;
+    timeout = job;
+  }
+  if (expected.size === 0) return timeout;
+}
+
 /** Retry one confirmed Windows job timeout without retrying test failures. */
 export async function recoverWindowsBuild(event, env = process.env, request = createGitHubClient(env)) {
   if (env.GITHUB_EVENT_NAME !== "workflow_run") throw new Error("Recovery requires a workflow_run event.");
@@ -82,27 +96,26 @@ export async function recoverWindowsBuild(event, env = process.env, request = cr
   if (!await currentSource()) return "No retry. The build source is no longer current or eligible.";
 
   const jobs = await readPages(request, `${route}/attempts/1/jobs`, "jobs");
-  const windows = jobs.filter((job) => job.name === "Windows");
-  if (windows.length !== 1 || windows[0].status !== "completed"
-    || !["cancelled", "timed_out"].includes(windows[0].conclusion)) {
-    return "No retry. Windows did not end with a job timeout or cancellation.";
-  }
-  if (windows[0].steps?.some((step) => ["failure", "timed_out", "cancelled"].includes(step.conclusion))) {
+  const windows = timedOutWindowsJob(jobs);
+  if (!windows) return "No retry. Expected one Windows timeout or cancellation and successful sibling builds.";
+  if (windows.steps?.some((step) => ["failure", "timed_out", "cancelled"].includes(step.conclusion))) {
     return "No retry. A Windows step already failed or was cancelled.";
   }
-  if (!Number.isSafeInteger(windows[0].id) || windows[0].id <= 0) throw new Error("Windows has no valid job ID.");
+  if (!Number.isSafeInteger(windows.id) || windows.id <= 0) throw new Error("Windows has no valid job ID.");
+  const prepare = jobs.filter((job) => job.name === "Select build revision");
   const candidate = jobs.filter((job) => job.name === "Tag release candidate");
-  if (["Select build revision", "Linux"].some((name) =>
-    !jobs.some((job) => job.name === name && job.status === "completed" && job.conclusion === "success"))
+  const gates = jobs.filter((job) => job.name === "reviewed-ci");
+  if (prepare.length !== 1 || prepare[0].conclusion !== "success"
     || candidate.length !== 1 || candidate[0].status !== "completed"
     || candidate[0].conclusion !== (isMainPush ? "success" : "skipped")
-    || jobs.some((job) => job !== windows[0]
+    || gates.length > 1
+    || jobs.some((job) => job !== windows
       && (job.status !== "completed" || (!["success", "skipped"].includes(job.conclusion)
-        && !(isPullRequest && job.name === "reviewed-ci" && job.conclusion === "failure"))))) {
+        && !(isPullRequest && job === gates[0] && job.conclusion === "failure"))))) {
     return "No retry. Another job failed or did not finish successfully.";
   }
   const checkPrefix = `https://api.github.com/repos/${repository}/check-runs/`;
-  const checkUrl = windows[0].check_run_url;
+  const checkUrl = windows.check_run_url;
   const checkId = typeof checkUrl === "string" && checkUrl.startsWith(checkPrefix)
     ? checkUrl.slice(checkPrefix.length) : "";
   if (!/^[1-9]\d*$/.test(checkId)) throw new Error("Windows has no valid check run URL.");
@@ -113,9 +126,8 @@ export async function recoverWindowsBuild(event, env = process.env, request = cr
   }
   if (!await currentSource()) return "No retry. The build source changed while checking its timeout.";
   if (!sameAttempt(await request(route))) return "No retry. A new build attempt has already started.";
-  // Retry only Windows and its dependent gates on fresh runners. Successful
-  // prerequisites keep their outputs, including the existing candidate tag.
-  await request(`/repos/${repository}/actions/jobs/${windows[0].id}/rerun`, { method: "POST" });
+  // Rerunning the job preserves successful prerequisites, including the existing candidate tag.
+  await request(`/repos/${repository}/actions/jobs/${windows.id}/rerun`, { method: "POST" });
   return `Requested the single automatic retry for build ${source.id}. Release checks still have to pass.`;
 }
 
