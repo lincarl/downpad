@@ -38,7 +38,7 @@ function fixture(mode = "main") {
   data.request = async (endpoint, options = {}) => {
     if (options.method) {
       assert.equal(options.method, "POST");
-      assert.equal(endpoint, retryRoute);
+      assert.equal(endpoint, data.retryRoute ?? retryRoute);
       assert.equal(options.body, undefined);
       data.writes.push(endpoint);
       return undefined;
@@ -67,7 +67,7 @@ function fixture(mode = "main") {
       const page = Number(new URL(`https://api.github.com${endpoint}`).searchParams.get("page"));
       return { jobs: data.jobs.slice((page - 1) * 100, page * 100) };
     }
-    if (endpoint.startsWith(`/repos/${repository}/check-runs/4/annotations?`)) {
+    if (endpoint.startsWith(`/repos/${repository}/check-runs/${data.checkId ?? 4}/annotations?`)) {
       const page = Number(new URL(`https://api.github.com${endpoint}`).searchParams.get("page"));
       return data.annotations.slice((page - 1) * 100, page * 100);
     }
@@ -75,6 +75,57 @@ function fixture(mode = "main") {
   };
   return data;
 }
+
+function parallelFixture(timeout = "Windows") {
+  const data = fixture("pr");
+  data.jobs[3].conclusion = "success";
+  for (const [index, name] of [
+    "Linux checks", "Linux desktop 1/3", "Linux desktop 2/3", "Linux desktop 3/3",
+    "Windows checks", "Windows desktop 1/3", "Windows desktop 2/3", "Windows desktop 3/3",
+  ].entries()) {
+    data.jobs.push({
+      id: 10 + index, name, status: "completed", conclusion: "success",
+      check_run_url: `https://api.github.com/repos/${repository}/check-runs/${20 + index}`,
+    });
+  }
+  const job = data.jobs.find((job) => job.name === timeout);
+  job.conclusion = "timed_out";
+  data.checkId = job.check_run_url.split("/").at(-1);
+  data.retryRoute = `/repos/${repository}/actions/jobs/${job.id}/rerun`;
+  return data;
+}
+
+test("each Windows timeout retries only the affected parallel job and its dependants", async (t) => {
+  for (const name of ["Windows", "Windows checks", "Windows desktop 1/3", "Windows desktop 2/3", "Windows desktop 3/3"]) {
+    await t.test(name, async () => {
+      const data = parallelFixture(name);
+      assert.match(await recoverWindowsBuild(data.event, data.env, data.request), /single automatic retry/);
+      assert.deepEqual(data.writes, [data.retryRoute]);
+    });
+  }
+});
+
+test("only a complete, unambiguous parallel build can retry a Windows timeout", async (t) => {
+  for (const [name, change] of [
+    ["missing Linux shard", (jobs) => jobs.delete("Linux desktop 2/3")],
+    ["duplicate Windows checks", (jobs) => jobs.set("extra", { ...jobs.get("Windows checks"), id: 99 })],
+    ["duplicate failed PR gate", (jobs) => jobs.set("extra", { ...jobs.get("reviewed-ci"), id: 99 })],
+    ["skipped Windows shard", (jobs) => { jobs.get("Windows desktop 1/3").conclusion = "skipped"; }],
+    ["skipped Linux checks", (jobs) => { jobs.get("Linux checks").conclusion = "skipped"; }],
+    ["second timeout", (jobs) => { jobs.get("Windows checks").conclusion = "timed_out"; }],
+    ["failed Linux tests", (jobs) => { jobs.get("Linux desktop 3/3").conclusion = "failure"; }],
+    ["unrecognized timeout", (jobs) => { jobs.get("Windows").name = "Windows desktop 4/3"; }],
+  ]) {
+    await t.test(name, async () => {
+      const data = parallelFixture();
+      const jobs = new Map(data.jobs.map((job) => [job.name, job]));
+      change(jobs);
+      data.jobs = [...jobs.values()];
+      assert.match(await recoverWindowsBuild(data.event, data.env, data.request), /No retry/);
+      assert.deepEqual(data.writes, []);
+    });
+  }
+});
 
 test("a confirmed Windows job timeout retries only Windows and its dependants once", async () => {
   const data = fixture();
