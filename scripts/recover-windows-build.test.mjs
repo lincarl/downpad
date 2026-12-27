@@ -76,12 +76,13 @@ function fixture(mode = "main") {
   return data;
 }
 
-function parallelFixture(timeout = "Windows") {
+function parallelFixture(timeout = "Windows", extraJobs = []) {
   const data = fixture("pr");
   data.jobs[3].conclusion = "success";
   for (const [index, name] of [
     "Linux checks", "Linux desktop 1/3", "Linux desktop 2/3", "Linux desktop 3/3",
     "Windows checks", "Windows desktop 1/3", "Windows desktop 2/3", "Windows desktop 3/3",
+    ...extraJobs,
   ].entries()) {
     data.jobs.push({
       id: 10 + index, name, status: "completed", conclusion: "success",
@@ -101,6 +102,31 @@ test("each Windows timeout retries only the affected parallel job and its depend
       const data = parallelFixture(name);
       assert.match(await recoverWindowsBuild(data.event, data.env, data.request), /single automatic retry/);
       assert.deepEqual(data.writes, [data.retryRoute]);
+    });
+  }
+});
+
+test("Windows upgrades and refusal can each retry when both jobs are present once", async (t) => {
+  const jobs = ["Windows upgrades", "Windows refusal"];
+  for (const name of jobs) {
+    await t.test(name, async () => {
+      const data = parallelFixture(name, jobs);
+      assert.match(await recoverWindowsBuild(data.event, data.env, data.request), /single automatic retry/);
+      assert.deepEqual(data.writes, [data.retryRoute]);
+    });
+  }
+});
+
+test("a missing or duplicate Windows installer test blocks recovery", async (t) => {
+  for (const [name, jobs] of [
+    ["missing refusal", ["Windows upgrades"]],
+    ["missing upgrades", ["Windows refusal"]],
+    ["duplicate upgrades", ["Windows upgrades", "Windows upgrades", "Windows refusal"]],
+  ]) {
+    await t.test(name, async () => {
+      const data = parallelFixture("Windows", jobs);
+      assert.match(await recoverWindowsBuild(data.event, data.env, data.request), /No retry/);
+      assert.deepEqual(data.writes, []);
     });
   }
 });

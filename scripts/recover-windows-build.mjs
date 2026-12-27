@@ -35,6 +35,10 @@ function timedOutWindowsJob(jobs) {
   const builds = jobs.filter((job) => /^(Linux|Windows)\b/.test(job.name));
   const suffixes = builds.length === 2 ? [""] : ["", " checks", " desktop 1/3", " desktop 2/3", " desktop 3/3"];
   const expected = new Set(suffixes.flatMap((suffix) => [`Linux${suffix}`, `Windows${suffix}`]));
+  if (builds.length > expected.size) {
+    expected.add("Windows upgrades");
+    expected.add("Windows refusal");
+  }
   let timeout;
   for (const job of builds) {
     if (!expected.delete(job.name) || job.status !== "completed") return;
