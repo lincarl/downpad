@@ -106,8 +106,8 @@ jobs:
       contents: read
     name: >-
       ${{ matrix.task.kind == 'installer' && matrix.platform ||
-          matrix.task.kind == 'checks' && format('{0} checks', matrix.platform) ||
-          format('{0} desktop {1}', matrix.platform, matrix.task.shard) }}
+          matrix.task.kind == 'desktop' && format('{0} desktop {1}', matrix.platform, matrix.task.shard) ||
+          format('{0} {1}', matrix.platform, matrix.task.kind) }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
     strategy:
@@ -132,6 +132,14 @@ jobs:
             artifact: downpad-windows
             paths: |
               release/*.msi
+          - platform: Windows
+            task: { kind: upgrades, fixtures: true }
+            os: windows-2025
+            artifact: downpad-windows
+          - platform: Windows
+            task: { kind: refusal, fixtures: true }
+            os: windows-2025
+            artifact: downpad-windows
 
     steps:
       - name: Check out source
@@ -294,14 +302,14 @@ jobs:
 
       - name: Protect the hosted runner during MSI tests
         id: msi_runner_policy
-        if: &test-msi steps.existing.outputs.reused != 'true' && matrix.task.kind == 'installer' && runner.os == 'Windows'
+        if: steps.existing.outputs.reused != 'true' && runner.os == 'Windows' && (matrix.task.kind == 'installer' || matrix.task.fixtures)
         timeout-minutes: 2
         shell: powershell
         run: .\dev-temp\workflow-controls\scripts\msi-runner-policy.ps1 -Operation Enable -StatePath .\dev-temp\msi-tests\diagnostics\runner-policy.json
 
       - name: Test the MSI wizard and installed app
         id: msi_fresh
-        if: *test-msi
+        if: steps.existing.outputs.reused != 'true' && runner.os == 'Windows' && matrix.task.kind == 'installer'
         timeout-minutes: 12
         shell: powershell
         run: |
@@ -321,7 +329,9 @@ jobs:
       # PR artifacts use 0.0.0, which cannot expose RC file-version truncation.
       # Package the fixtures normally so they pass through PE resource editing.
       - name: Build stable and release candidate MSI test packages
-        if: *test-msi
+        if: steps.existing.outputs.reused != 'true' && matrix.task.fixtures
+        env:
+          BUILD_RECOVERY: ${{ matrix.task.kind == 'upgrades' }}
         shell: powershell
         run: |
           $ErrorActionPreference = 'Stop'
@@ -335,17 +345,19 @@ jobs:
             if ($LASTEXITCODE -ne 0) { throw 'Could not apply the candidate fixture version' }
             pnpm exec electron-builder --win msi --x64 --publish never "--config.compression=store" "--config.directories.output=dev-temp/msi-tests/candidate"
             if ($LASTEXITCODE -ne 0) { throw 'Could not build the candidate fixture' }
-            node scripts/apply-version-from-tag.mjs v0.0.2-rc2
-            if ($LASTEXITCODE -ne 0) { throw 'Could not apply the recovery fixture version' }
-            pnpm exec electron-builder --win msi --x64 --publish never "--config.compression=store" "--config.directories.output=dev-temp/msi-tests/recovery"
-            if ($LASTEXITCODE -ne 0) { throw 'Could not build the recovery fixture' }
+            if ($env:BUILD_RECOVERY -eq 'true') {
+              node scripts/apply-version-from-tag.mjs v0.0.2-rc2
+              if ($LASTEXITCODE -ne 0) { throw 'Could not apply the recovery fixture version' }
+              pnpm exec electron-builder --win msi --x64 --publish never "--config.compression=store" "--config.directories.output=dev-temp/msi-tests/recovery"
+              if ($LASTEXITCODE -ne 0) { throw 'Could not build the recovery fixture' }
+            }
           } finally {
             [IO.File]::WriteAllBytes('package.json', $manifest)
           }
 
       - name: Test MSI upgrade with two running app copies
         id: msi_upgrade
-        if: *test-msi
+        if: &test-upgrades steps.existing.outputs.reused != 'true' && matrix.task.kind == 'upgrades'
         timeout-minutes: 12
         shell: powershell
         run: |
@@ -360,7 +372,7 @@ jobs:
 
       - name: Test MSI upgrade refusal when an app stays open
         id: msi_refusal
-        if: *test-msi
+        if: steps.existing.outputs.reused != 'true' && matrix.task.kind == 'refusal'
         timeout-minutes: 12
         shell: powershell
         run: |
@@ -375,7 +387,7 @@ jobs:
 
       - name: Test MSI recovery from a missing executable
         id: msi_recovery
-        if: *test-msi
+        if: *test-upgrades
         timeout-minutes: 12
         shell: powershell
         run: |
@@ -389,7 +401,7 @@ jobs:
           name: msi-test-diagnostics-${{ needs.prepare.outputs.head_sha }}-attempt-${{ github.run_attempt }}-recovery
 
       - name: Test MSI rollback after a failed upgrade
-        if: *test-msi
+        if: *test-upgrades
         timeout-minutes: 12
         shell: powershell
         run: |
@@ -397,18 +409,18 @@ jobs:
 
       - name: Restore the Windows Installer policy
         if: >-
-          always() && runner.os == 'Windows' && matrix.task.kind == 'installer' &&
+          always() && runner.os == 'Windows' &&
           (steps.msi_runner_policy.outcome == 'success' || steps.msi_runner_policy.outcome == 'failure' || steps.msi_runner_policy.outcome == 'cancelled')
         timeout-minutes: 2
         shell: powershell
         run: .\dev-temp\workflow-controls\scripts\msi-runner-policy.ps1 -Operation Restore -StatePath .\dev-temp\msi-tests\diagnostics\runner-policy.json
 
       - name: Upload MSI test diagnostics
-        if: always() && runner.os == 'Windows' && matrix.task.kind == 'installer' && steps.existing.outputs.reused != 'true'
+        if: always() && runner.os == 'Windows' && (matrix.task.kind == 'installer' || matrix.task.fixtures) && steps.existing.outputs.reused != 'true'
         timeout-minutes: 3
         uses: ./dev-temp/workflow-controls/.github/actions/upload-msi-diagnostics
         with:
-          name: msi-test-diagnostics-${{ needs.prepare.outputs.head_sha }}-attempt-${{ github.run_attempt }}-final
+          name: msi-test-diagnostics-${{ needs.prepare.outputs.head_sha }}-attempt-${{ github.run_attempt }}-${{ matrix.task.kind }}-final
 
       - name: Upload installers
         # A policy restoration failure must also block publication.
